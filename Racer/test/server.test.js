@@ -1,0 +1,110 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+const {setTimeout:sleep}=require('node:timers/promises');
+const {createServer,spawn,step,A,B,LAPS,TAU,GATES,mod}=require('../server');
+function client(url){
+  const ws=new WebSocket(url),queue=[];let wake;
+  ws.addEventListener('message',e=>{queue.push(JSON.parse(e.data));wake?.();});
+  return {ws,send:(type,data={})=>ws.send(JSON.stringify({type,...data})),async until(type,pred=()=>true){const deadline=Date.now()+8000;while(Date.now()<deadline){while(queue.length){const m=queue.shift();if(m.type===type&&pred(m))return m;}await new Promise(resolve=>{const timer=setTimeout(()=>{wake=null;resolve();},Math.min(100,Math.max(1,deadline-Date.now())));wake=()=>{clearTimeout(timer);wake=null;resolve();};});}throw Error('Timed out waiting for '+type);}};
+}
+test('HTTP, two real WebSocket clients, lobby, host rights, race, nitro, host transfer and rematch',{timeout:20000},async()=>{
+  const app=createServer();app.server.listen(0,'127.0.0.1');await once(app.server,'listening');const port=app.server.address().port;
+  try{
+    const base=`http://127.0.0.1:${port}`;
+    assert.deepEqual(await (await fetch(base+'/health')).json(),{ok:true});
+    assert.match(await (await fetch(base+'/')).text(),/APEX VALLEY/);
+    for(const asset of ['game.js','style.css','render.js','interpolation.mjs','tracks.mjs'])assert.equal((await fetch(base+'/assets/'+asset)).status,200);
+    assert.equal((await fetch(base+'/server.js')).status,404);
+    const a=client(`ws://127.0.0.1:${port}/ws`),b=client(`ws://127.0.0.1:${port}/ws`);
+    const aid=(await a.until('hello')).id,bid=(await b.until('hello')).id;
+    a.send('create',{name:'Petr'});const r=await a.until('lobby');assert.equal(r.host,aid);
+    b.send('join',{name:'Guest',code:r.code});await a.until('lobby',m=>m.players.length===2);await b.until('lobby');
+    await sleep(150);b.send('track',{trackId:'desert'});await b.until('error');assert.equal(app.rooms.get(r.code).trackId,'alpine');
+    a.send('track',{trackId:'snow'});assert.equal((await a.until('lobby',m=>m.trackId==='snow')).trackId,'snow');assert.equal((await b.until('lobby',m=>m.trackId==='snow')).trackId,'snow');
+    await sleep(150);a.send('track',{trackId:'invalid'});await a.until('error');assert.equal(app.rooms.get(r.code).trackId,'snow');
+    await sleep(150);a.send('track',{trackId:'alpine'});await a.until('lobby',m=>m.trackId==='alpine');await b.until('lobby',m=>m.trackId==='alpine');
+    await sleep(150);b.send('start');await sleep(200);assert.equal(app.rooms.get(r.code).phase,'lobby');
+    a.send('start');await a.until('state',m=>m.phase==='countdown');await b.until('state',m=>m.phase==='race');
+    const running=await a.until('state',m=>m.phase==='race');assert.equal(running.trackId,'alpine');const initial=running.players.find(p=>p.id===aid);
+    for(let i=0;i<22;i++){a.send('input',{up:true,boost:true});await sleep(50);}
+    const moved=(await b.until('state',m=>m.players.some(p=>p.id===aid&&p.speed>10))).players.find(p=>p.id===aid);
+    assert.ok(moved.speed>10);assert.ok(moved.boost<100);assert.ok(moved.z>initial.z);
+    // Place both cars on the track with overlapping bumpers and verify server-driven impact.
+    const racers=app.rooms.get(r.code).players;const pa=racers.get(aid),pb=racers.get(bid);
+    Object.assign(pa,{x:85,z:0,angle:0,speed:30,slip:0,input:{}});Object.assign(pb,{x:85,z:3.3,angle:0,speed:0,slip:0,input:{}});
+    const impact=await b.until('state',m=>m.players.find(p=>p.id===bid).speed>5);
+    const ia=impact.players.find(p=>p.id===aid),ib=impact.players.find(p=>p.id===bid);
+    assert.ok(ia.speed<25&&ib.z-ia.z>3.7);assert.ok(Number.isFinite(impact.simTime));
+    a.ws.close();const newLobby=await b.until('lobby',m=>m.host===bid);assert.equal(newLobby.players.length,1);
+    // Force final result to verify results/rematch message protocol; physics tested separately.
+    app.rooms.get(r.code).players.get(bid).finish=22.1;
+    await b.until('state',m=>m.phase==='results');b.send('reset');await b.until('lobby',m=>m.phase==='lobby');b.ws.close();
+  }finally{await app.close();}
+});
+test('actual physics autopilot completes all 37 checkpoints and 3 laps',()=>{
+  const p={};spawn(p,0);const r={start:0},dt=1/60;
+  for(let i=0;i<24000;i++){
+    const t=Math.atan2(p.z/B,p.x/A),goal=t+.10,target=Math.atan2(A*Math.cos(goal)-p.x,B*Math.sin(goal)-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;
+    p.input={up:p.speed<25,down:false,left:err>.025,right:err<-.025,boost:false};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;
+  }
+  assert.notEqual(p.finish,null);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<180);console.log('Autopilot: '+p.finish+' s');
+});
+
+const {contact,resolveCollision,resolveCollisions,velocity}=require('../server');
+const car=(x,z,angle=0,speed=0,slip=0)=>({x,z,angle,speed,slip,finish:null});
+test('rear impact separates bodies and transfers speed to leading car',()=>{
+  const a=car(0,0,0,30),b=car(0,3.5,0,10);
+  assert.ok(resolveCollision(a,b));assert.equal(contact(a,b),null);
+  assert.ok(a.speed<30&&b.speed>10);assert.ok(Math.abs(a.speed+b.speed-40)<1e-8);
+});
+test('head-on impact slows both vehicles without passing through',()=>{
+  const a=car(0,0,0,40),b=car(0,3.4,Math.PI,40);
+  assert.ok(resolveCollision(a,b));assert.equal(contact(a,b),null);
+  assert.ok(a.speed<=0&&b.speed<=0);
+});
+test('side impact causes lateral slip, and rotated cars collide',()=>{
+  const a=car(-2,0,Math.PI/2,18),b=car(0,0,0,15);
+  assert.ok(resolveCollision(a,b));assert.equal(contact(a,b),null);
+  assert.ok(Math.abs(b.slip)>1);
+  assert.ok(velocity(b)[0]>0);
+});
+test('separating cars do not gain speed; distant and finished cars are non-blocking',()=>{
+  const a=car(0,0,0,-10),b=car(0,3.5,0,10);
+  assert.ok(resolveCollision(a,b));assert.equal(a.speed,-10);assert.equal(b.speed,10);
+  assert.equal(resolveCollision(a,car(20,20)),false);
+  const finished=car(0,0);finished.finish=1;const active=car(0,0);resolveCollisions([finished,active]);assert.equal(active.x,0);assert.equal(active.z,0);
+});
+test('multiple cars and exact overlap resolve without invalid positions',()=>{
+  const cars=[car(0,0),car(0,0),car(0,0)];for(let i=0;i<8;i++)resolveCollisions(cars);
+  for(const a of cars){assert.ok(Number.isFinite(a.x)&&Number.isFinite(a.z));for(const b of cars)if(a!==b)assert.equal(contact(a,b),null);}
+});
+test('buffer interpolates position and angle at 120 Hz under uneven packet arrival',async()=>{
+  const {SnapshotBuffer}=await import('../public/interpolation.mjs');const b=new SnapshotBuffer();let previous=null,changes=0,min=Infinity,max=0;
+  const packets=Array.from({length:120},(_,i)=>({simTime:i/30,arrival:10+i/30+(i%3)*.008,players:[{id:'a',x:i/30*20,z:0,angle:i%2? -Math.PI+.01:Math.PI-.01,speed:20}]}));let i=0;
+  for(let f=0;f<465;f++){
+    const t=10+f/120;while(i<packets.length&&packets[i].arrival<=t){b.push(packets[i],packets[i].arrival);i++;}
+    const p=b.sample(t)[0];if(!p)continue;
+    assert.ok(Math.abs(Math.cos(p.angle)+1)<.001);
+    if(previous!==null&&f>60){const dx=p.x-previous;assert.ok(dx>=-1e-9);min=Math.min(min,dx);max=Math.max(max,dx);if(dx>0)changes++;}previous=p.x;
+  }
+  assert.ok(changes>380);assert.ok(max<.3);assert.ok(min>.10);
+  // A stall cannot extrapolate beyond the last known authoritative state.
+  for(let f=0;f<120;f++)b.sample(14+f/120);
+  assert.ok(b.sample(15)[0].x<=packets[i-1].players[0].x+1e-9);
+  b.clear();assert.deepEqual(b.sample(20),[]);
+});
+
+const {TRACKS,point,trackAngle,nearest}=require('../public/tracks.mjs');
+for(const track of Object.values(TRACKS)){
+ test(track.name+': all 3 laps, 8 spawns on asphalt, surface physics',()=>{
+  const r={start:0,trackId:track.id},dt=1/60,p={};spawn(p,0,track);
+  for(let i=0;i<8;i++){const q={};spawn(q,i,track);assert.ok(nearest(track,q.x,q.z)<track.width/2);}
+  for(let i=0;i<24000;i++){const t=trackAngle(track,p.x,p.z),[x,z]=point(track,t+.10),target=Math.atan2(x-p.x,z-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;p.input={up:p.speed<25,left:err>.025,right:err<-.025};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;}
+  assert.notEqual(p.finish,null);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<180);
+  spawn(p,0,track);[p.x,p.z]=point(track,0,track.width/2+12);p.angle=0;p.speed=30;p.slip=6;p.input={up:true,boost:true};p.lastInput=0;step(p,dt,0,r);assert.equal(p.offroad,true);assert.equal(p.boosting,false);assert.ok(p.speed<30);assert.ok(Math.abs(p.slip-6*Math.exp(-track.grip*dt))<1e-8);
+  for(let i=1;i<30;i++){p.lastInput=i*dt;step(p,dt,i*dt,r);}assert.ok(p.speed<30);assert.ok(p.offroad);
+  [p.x,p.z]=point(track,0);p.speed=0;p.slip=0;p.lastInput=1;step(p,dt,1,r);assert.equal(p.offroad,false);assert.equal(p.boosting,true);
+ });
+}
