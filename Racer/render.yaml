@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: apex-valley-racer
+    name: adamos-racer
     runtime: node
     plan: free
     buildCommand: npm install --omit=dev

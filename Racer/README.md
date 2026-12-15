@@ -1,10 +1,10 @@
-# APEX VALLEY v1.3 — Low-poly multiplayer racer
+# Adamos Racer v1.5 — Low-poly multiplayer racer
 
 3D arkádový závod přímo v prohlížeči. Bez externích 3D modelů, CDN, databáze nebo API klíčů. Grafiku generuje čisté JavaScript/WebGL; Node.js a knihovna ws poskytuje statické soubory a WebSocket server.
 
 ## Nasazení na Render
 
-1. Rozbal ZIP. V GitHubu vytvoř nový repozitář a nahraj **obsah složky** `low-poly-racer` do jeho kořene (`server.js`, `public`, `package.json`, `render.yaml` atd.).
+1. Rozbal ZIP. V GitHubu vytvoř nový repozitář a nahraj **obsah složky** `adamos-racer` do jeho kořene (`server.js`, `public`, `package.json`, `render.yaml` atd.).
 2. V Render Dashboardu vyber **New → Web Service** a propoj GitHub repozitář.
 3. Nastav:
    - Runtime: **Node**
@@ -67,3 +67,13 @@ Verze 1.3: čtyři okruhy — Alpine Loop (hory), Red Canyon (poušť), Frost Pa
 Všech 12 automatizovaných testů prošlo: dva skuteční WebSocket klienti (včetně volby tratě a nárazu), průjezd třemi koly na všech čtyřech tratích, kontrola startovních pozic a povrchů, kolize a interpolace. Testy využily lokální kopii ws z Playwrightu; čistá instalace přes npm nebyla ověřena. Projekt nevyžaduje Playwright. Vizuální ověření v prohlížeči a nasazení na Render nebyly provedeny; skutečné FPS nelze potvrdit.
 
 Nejsou zde boti, zvuky, účty, soukromé lobby ani uložené rekordy. Lobby a výsledky jsou pouze v RAM. Po restartu serveru zaniknou. Po přerušení připojení je nutné se znovu připojit; rozehraný závod nelze obnovit. Výkon pro velké množství současných lobby nebyl zátěžově ověřen.
+
+## Zrychlovací a zpomalovací zóny (v1.4)
+
+Každá trať má dvě zelené turbo plošky a dvě červené brzdicí plošky, umístěné střídavě na jedné straně vozovky. Zóny jsou viditelné pouze v 3D světě při závodě, nikoli na minimapě nebo v menu. Najetí středem auta aktivuje efekt automaticky. Turbo přidává až 12 m/s (43,2 km/h) vpřed, po dobu 1,5 s zvyšuje strop rychlosti na 62 m/s (223 km/h) a nepotřebuje nitro. Červená ploška okamžitě odebere 40 % rychlosti, po dobu 1,25 s sníží akceleraci a rychlost postupně míří k 17 m/s (61 km/h); nitro je během ní vypnuté. Efekty se nesčítají. Každá ploška se pro každého hráče aktivuje nejvýše jednou za 2,5 s a pouze při vjezdu, nikoli při stání na ní. Vyjetí mimo asfalt ukončí turbo z plošky. Server rozhoduje o všech účincích; klienti je pouze zobrazují.
+
+## Verze 1.5
+
+Hra se jmenuje Adamos Racer. Všechny čtyři okruhy mají více střídavých zatáček, větší rozměry a 24 kontrolních bran na kolo. Na minimapě a v náhledu v lobby zůstává pouze silueta trati, startovní čára a případně pozice hráčů. Plošky jsou viditelné až při jízdě. Při aktualizaci existující služby na Renderu můžeš ponechat původní jméno služby a URL; není třeba vytvářet nový Blueprint.
+
+Ověření v1.5: 17 automatizovaných testů prošlo, včetně geometrie všech čtyř tratí, simulovaných závodů, přenosu efektů mezi dvěma WebSocket klienty a skrytí plošek v 2D i 3D náhledu (testovací grafické rozhraní bez skutečného GPU). Použita lokální knihovna ws z Playwrightu. Skutečné zobrazení v prohlížeči a nasazení na Render nebyly ověřeny.

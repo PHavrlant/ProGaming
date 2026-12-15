@@ -1,6 +1,6 @@
 {
-  "name": "apex-valley-racer",
-  "version": "1.3.0",
+  "name": "adamos-racer",
+  "version": "1.5.0",
   "private": true,
   "description": "Low-poly WebGL multiplayer racer with Node.js WebSocket server",
   "main": "server.js",

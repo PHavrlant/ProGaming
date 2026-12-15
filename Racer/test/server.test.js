@@ -14,8 +14,8 @@ test('HTTP, two real WebSocket clients, lobby, host rights, race, nitro, host tr
   try{
     const base=`http://127.0.0.1:${port}`;
     assert.deepEqual(await (await fetch(base+'/health')).json(),{ok:true});
-    assert.match(await (await fetch(base+'/')).text(),/APEX VALLEY/);
-    for(const asset of ['game.js','style.css','render.js','interpolation.mjs','tracks.mjs'])assert.equal((await fetch(base+'/assets/'+asset)).status,200);
+    assert.match(await (await fetch(base+'/')).text(),/ADAMOS RACER/);
+    for(const asset of ['game.js','style.css','render.js','interpolation.mjs','tracks.mjs','minimap.mjs'])assert.equal((await fetch(base+'/assets/'+asset)).status,200);
     assert.equal((await fetch(base+'/server.js')).status,404);
     const a=client(`ws://127.0.0.1:${port}/ws`),b=client(`ws://127.0.0.1:${port}/ws`);
     const aid=(await a.until('hello')).id,bid=(await b.until('hello')).id;
@@ -33,20 +33,28 @@ test('HTTP, two real WebSocket clients, lobby, host rights, race, nitro, host tr
     assert.ok(moved.speed>10);assert.ok(moved.boost<100);assert.ok(moved.z>initial.z);
     // Place both cars on the track with overlapping bumpers and verify server-driven impact.
     const racers=app.rooms.get(r.code).players;const pa=racers.get(aid),pb=racers.get(bid);
-    Object.assign(pa,{x:85,z:0,angle:0,speed:30,slip:0,input:{}});Object.assign(pb,{x:85,z:3.3,angle:0,speed:0,slip:0,input:{}});
+    const [startX]=point(TRACKS.alpine,0);Object.assign(pa,{x:startX,z:0,angle:0,speed:30,slip:0,input:{}});Object.assign(pb,{x:startX,z:3.3,angle:0,speed:0,slip:0,input:{}});
     const impact=await b.until('state',m=>m.players.find(p=>p.id===bid).speed>5);
     const ia=impact.players.find(p=>p.id===aid),ib=impact.players.find(p=>p.id===bid);
     assert.ok(ia.speed<25&&ib.z-ia.z>3.7);assert.ok(Number.isFinite(impact.simTime));
+    // Two independent clients receive the same authoritative pad activation.
+    for(const kind of ['boost','slow']){
+      const pad=getPads(TRACKS.alpine).find(p=>p.type===kind);
+      Object.assign(pa,{x:pad.x,z:pad.z,angle:Math.atan2(pad.fx,pad.fz),speed:30,slip:0,input:{},lastInput:-Infinity});
+      const isEffect=m=>m.players.find(p=>p.id===aid)?.padEffect===kind;
+      const [sa,sb]=await Promise.all([a.until('state',isEffect),b.until('state',isEffect)]);
+      for(const m of [sa,sb]){const q=m.players.find(p=>p.id===aid);assert.ok(q.padRemaining>0);assert.ok(kind==='boost'?q.speed>35:q.speed<20);}
+    }
     a.ws.close();const newLobby=await b.until('lobby',m=>m.host===bid);assert.equal(newLobby.players.length,1);
     // Force final result to verify results/rematch message protocol; physics tested separately.
     app.rooms.get(r.code).players.get(bid).finish=22.1;
     await b.until('state',m=>m.phase==='results');b.send('reset');await b.until('lobby',m=>m.phase==='lobby');b.ws.close();
   }finally{await app.close();}
 });
-test('actual physics autopilot completes all 37 checkpoints and 3 laps',()=>{
+test('actual physics autopilot completes all checkpoints and 3 laps',()=>{
   const p={};spawn(p,0);const r={start:0},dt=1/60;
   for(let i=0;i<24000;i++){
-    const t=Math.atan2(p.z/B,p.x/A),goal=t+.10,target=Math.atan2(A*Math.cos(goal)-p.x,B*Math.sin(goal)-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;
+    const t=trackAngle(TRACKS.alpine,p.x,p.z),[x,z]=point(TRACKS.alpine,t+.065),target=Math.atan2(x-p.x,z-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;
     p.input={up:p.speed<25,down:false,left:err>.025,right:err<-.025,boost:false};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;
   }
   assert.notEqual(p.finish,null);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<180);console.log('Autopilot: '+p.finish+' s');
@@ -101,10 +109,72 @@ for(const track of Object.values(TRACKS)){
  test(track.name+': all 3 laps, 8 spawns on asphalt, surface physics',()=>{
   const r={start:0,trackId:track.id},dt=1/60,p={};spawn(p,0,track);
   for(let i=0;i<8;i++){const q={};spawn(q,i,track);assert.ok(nearest(track,q.x,q.z)<track.width/2);}
-  for(let i=0;i<24000;i++){const t=trackAngle(track,p.x,p.z),[x,z]=point(track,t+.10),target=Math.atan2(x-p.x,z-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;p.input={up:p.speed<25,left:err>.025,right:err<-.025};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;}
+  for(let i=0;i<24000;i++){const t=trackAngle(track,p.x,p.z),[x,z]=point(track,t+.065),target=Math.atan2(x-p.x,z-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;p.input={up:p.speed<25,left:err>.025,right:err<-.025};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;}
   assert.notEqual(p.finish,null);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<180);
   spawn(p,0,track);[p.x,p.z]=point(track,0,track.width/2+12);p.angle=0;p.speed=30;p.slip=6;p.input={up:true,boost:true};p.lastInput=0;step(p,dt,0,r);assert.equal(p.offroad,true);assert.equal(p.boosting,false);assert.ok(p.speed<30);assert.ok(Math.abs(p.slip-6*Math.exp(-track.grip*dt))<1e-8);
   for(let i=1;i<30;i++){p.lastInput=i*dt;step(p,dt,i*dt,r);}assert.ok(p.speed<30);assert.ok(p.offroad);
   [p.x,p.z]=point(track,0);p.speed=0;p.slip=0;p.lastInput=1;step(p,dt,1,r);assert.equal(p.offroad,false);assert.equal(p.boosting,true);
  });
 }
+
+const {getPads,padPoint,padAt}=require('../public/tracks.mjs');
+test('all 16 pads are distinct, on asphalt, and match their shared geometry',()=>{
+ for(const track of Object.values(TRACKS)){
+  const pads=getPads(track);assert.equal(pads.length,4);assert.equal(pads.filter(p=>p.type==='boost').length,2);
+  assert.equal(new Set(pads.map(p=>p.id)).size,4);
+  for(const pad of pads){assert.equal(padAt(track,pad.x,pad.z),pad);
+   for(const l of [-1,1])for(const f of [-1,1]){const [x,z]=padPoint(pad,l*pad.width/2,f*pad.length/2);assert.ok(nearest(track,x,z)<track.width/2,`${pad.id} corner off road`);}
+   assert.equal(padAt(track,...padPoint(pad,0,pad.length/2+.1)),null);
+  }
+ }
+});
+test('boost and slowdown activate once per entry, expire, and respect cooldown and offroad',()=>{
+ const track=TRACKS.alpine,r={trackId:track.id,start:0},p={},dt=1/60;spawn(p,0,track);
+ const boost=getPads(track).find(p=>p.type==='boost'),slow=getPads(track).find(p=>p.type==='slow');
+ const enter=(pad,t,speed)=>{Object.assign(p,{x:pad.x,z:pad.z,angle:Math.atan2(pad.fx,pad.fz),speed,slip:0,input:{up:true,boost:true},lastInput:t});step(p,dt,t,r,true);};
+ enter(boost,0,40);assert.equal(p.padEffect,'boost');assert.ok(p.speed>51);assert.equal(p.padUntil,1.5);
+ enter(boost,.1,30);assert.ok(p.speed<31);assert.equal(p.padUntil,1.5);
+ [p.x,p.z]=point(track,0);step(p,dt,.2,r,true);enter(boost,.3,30);assert.ok(p.speed<31);
+ [p.x,p.z]=point(track,0);step(p,dt,1.6,r,true);assert.equal(p.padEffect,null);
+ enter(boost,2.6,40);assert.equal(p.padEffect,'boost');assert.ok(p.speed>51);
+ [p.x,p.z]=point(track,0,track.width/2+12);step(p,dt,2.7,r,true);assert.equal(p.padEffect,null);assert.equal(p.boosting,false);
+ enter(slow,3,40);assert.equal(p.padEffect,'slow');assert.ok(p.speed<24);assert.equal(p.boosting,false);assert.equal(p.padUntil,4.25);
+ enter(slow,3.1,10);assert.ok(p.speed>9.9);assert.equal(p.padUntil,4.25);
+ [p.x,p.z]=point(track,0);step(p,dt,4.3,r,true);assert.equal(p.padEffect,null);
+ spawn(p,0,track);assert.equal(p.padEffect,null);assert.equal(Object.keys(p.padCooldown).length,0);
+});
+
+
+test('new circuits contain alternating bends, safe road curvature and fit within driving bounds',()=>{
+ const {curvature,trackBounds}=require('../public/tracks.mjs');
+ for(const track of Object.values(TRACKS)){
+  let previous=curvature(track,0),changes=0;
+  for(let i=1;i<=720;i++){
+   const t=i*TAU/720,k=curvature(track,t);
+   if(k*previous<0)changes++;previous=k;
+   assert.ok(Math.abs(k)*(track.width/2+1.9)<1,track.name+' offset road folds');
+   for(const l of [-track.width*.49,track.width*.49])assert.ok(nearest(track,...point(track,t,l))<track.width/2);
+  }
+  assert.ok(changes>=4,track.name+' needs alternating bends');
+  const b=trackBounds(track);assert.ok(b.minX>-160&&b.maxX<160&&b.minZ>-135&&b.maxZ<135);
+ }
+});
+test('both 2D map sizes draw roads and start line without revealing pads',async()=>{
+ const {drawMap}=await import('../public/minimap.mjs');
+ for(const track of Object.values(TRACKS))for(const [width,height] of [[230,150],[180,126]]){
+  const strokes=[],fills=[];let calls=0;
+  const g={clearRect(){},beginPath(){},closePath(){},moveTo(x,y){assert.ok(x>=0&&x<=width&&y>=0&&y<=height);calls++;},lineTo(x,y){this.moveTo(x,y);},stroke(){strokes.push(this.strokeStyle);},fill(){fills.push(this.fillStyle);}};
+  drawMap({width,height,getContext:()=>g},[],track,null);
+  assert.deepEqual(strokes,['#c3d4c86e','#354a4b','#d9ff65']);assert.deepEqual(fills,[]);assert.ok(calls>360);
+ }
+});
+test('3D preview does not draw the separate pad mesh, but a racing frame does',async()=>{
+ const {createRenderer}=await import('../public/render.js');
+ let draws=[],bound=null,serial=0;
+ const noop=()=>{};const gl=new Proxy({createBuffer:()=>++serial,bindBuffer:(_,b)=>{bound=b;},drawArrays:()=>draws.push(bound),getShaderParameter:()=>true,getProgramParameter:()=>true,getAttribLocation:()=>0,getUniformLocation:()=>0,createShader:()=>({}),createProgram:()=>({})},{get:(target,key)=>target[key]??noop});
+ globalThis.devicePixelRatio=1;
+ try{const r=createRenderer({getContext:()=>gl,clientWidth:800,clientHeight:600});for(const track of Object.values(TRACKS)){
+  r.setTrack(track.id);draws=[];r.frame([],null,false,.016,0);const menu=[...draws];assert.equal(menu.length,1);
+  draws=[];r.frame([],null,true,.016,16);assert.equal(draws.length,2);assert.equal(draws[0],menu[0]);assert.notEqual(draws[1],menu[0]);
+ }}finally{delete globalThis.devicePixelRatio;}
+});

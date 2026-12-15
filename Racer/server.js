@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes, randomInt } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
-const {TRACKS,DEFAULT_TRACK,getTrack,point,tangent,trackAngle,nearest,TAU}=require('./public/tracks.mjs');
-const A=DEFAULT_TRACK.a,B=DEFAULT_TRACK.b,LAPS = 3, GATES = 12, STRIDE = TAU / GATES;
+const {TRACKS,DEFAULT_TRACK,getTrack,point,tangent,trackAngle,nearest,padAt,TAU}=require('./public/tracks.mjs');
+const A=DEFAULT_TRACK.a,B=DEFAULT_TRACK.b,LAPS = 3, GATES = 24, STRIDE = TAU / GATES;
 const COLORS = ['#ff644d','#49d9ff','#f8cb55','#a98bff','#68e5a3','#ff87c3','#f1f5f9','#ff9d47'];
 const MAX_ROOMS = 100, MAX_CLIENTS = 300;
 const now = () => performance.now() / 1000;
@@ -17,20 +17,33 @@ const cleanName = s => typeof s === 'string' ? [...s.replace(/[\x00-\x1f\x7f]/g,
 function spawn(p,i,track=DEFAULT_TRACK) {
   const t=-.085-Math.floor(i/2)*.10,lateral=(i%2===0?-1:1)*2.65;
   const [x,z]=point(track,t,lateral),[dx,dz]=tangent(track,t),progress=trackAngle(track,x,z);
-  Object.assign(p,{x,z,angle:Math.atan2(dx,dz),speed:0,slip:0,progress,prev:progress,gate:0,finish:null,input:{},lastInput:-Infinity,boost:100,boosting:false,offroad:false});
+  Object.assign(p,{x,z,angle:Math.atan2(dx,dz),speed:0,slip:0,progress,prev:progress,gate:0,finish:null,input:{},lastInput:-Infinity,boost:100,boosting:false,offroad:false,padId:null,padEffect:null,padUntil:0,padCooldown:Object.create(null)});
+}
+// Trigger on entry, not on every physics tick. Effects are authoritative and per-car.
+function applyPad(p,track,t,off){
+  if(t>=p.padUntil || (off&&p.padEffect==='boost')){p.padEffect=null;p.padUntil=0;}
+  const pad=off?null:padAt(track,p.x,p.z);
+  if(pad&&pad.id!==p.padId&&t>=(p.padCooldown[pad.id]??-Infinity)){
+    p.padCooldown[pad.id]=t+2.5;p.padEffect=pad.type;p.padUntil=t+(pad.type==='boost'?1.5:1.25);
+    if(pad.type==='boost'&&p.speed>=0)p.speed=Math.min(62,p.speed+12);
+    if(pad.type==='slow')p.speed*=.60;
+  }
+  p.padId=pad?.id??null;
 }
 function step(p,dt,t,r,deferProgress=false) {
   if(p.finish!==null){p.speed*=Math.max(0,1-2*dt);return;}
   const keys=t-p.lastInput<.45?p.input:{};
-  let speed=p.speed;
   const track=getTrack(r.trackId),off=nearest(track,p.x,p.z)>track.width/2;
-  const boosting=!!(keys.boost&&keys.up&&p.boost>0&&!off);
+  applyPad(p,track,t,off);
+  let speed=p.speed;
+  const padBoost=p.padEffect==='boost',padSlow=p.padEffect==='slow';
+  const boosting=!!(keys.boost&&keys.up&&p.boost>0&&!off&&!padSlow);
   p.boost=boosting?Math.max(0,p.boost-35*dt):Math.min(100,p.boost+10*dt);
-  if(keys.up)speed+=(boosting?30:19)*dt;
+  if(keys.up)speed+=(padSlow?10:padBoost?36:boosting?30:19)*dt;
   if(keys.down)speed-=(speed>0?31:11)*dt;
   speed*=Math.max(0,1-(off?track.drag:.27)*dt);
   if(!keys.up&&!keys.down)speed*=Math.max(0,1-.75*dt);
-  const limit=off?track.limit:boosting?53:40;
+  const limit=off?Math.min(track.limit,padSlow?17:Infinity):padSlow?17:padBoost?62:boosting?53:40;
   speed=Math.max(-12,Math.min(speed,speed<=limit?limit:Math.max(limit,speed-24*dt)));
   const steer=Number(!!keys.right)-Number(!!keys.left);
   p.angle-=steer*1.72*(off&&track.id==='snow'?.65:1)*Math.min(1,Math.abs(speed)/11)*dt*(speed>=0?1:-1);
@@ -38,13 +51,13 @@ function step(p,dt,t,r,deferProgress=false) {
   p.slip=(p.slip||0)*Math.exp(-(off?track.grip:5)*dt);
   p.x+=(Math.sin(p.angle)*speed+Math.cos(p.angle)*p.slip)*dt;
   p.z+=(Math.cos(p.angle)*speed-Math.sin(p.angle)*p.slip)*dt;
-  if(Math.abs(p.x)>150||Math.abs(p.z)>130){p.x=clamp(p.x,-150,150);p.z=clamp(p.z,-130,130);speed=0;p.slip=0;}
+  if(Math.abs(p.x)>175||Math.abs(p.z)>150){p.x=clamp(p.x,-175,175);p.z=clamp(p.z,-150,150);speed=0;p.slip=0;}
   Object.assign(p,{speed,offroad:off,boosting});
   if(!deferProgress)updateProgress(p,t,r);
 }
 function updateProgress(p,t,r) {
   if(p.finish!==null)return;
-  const track=getTrack(r.trackId);p.offroad=nearest(track,p.x,p.z)>track.width/2;if(p.offroad)p.boosting=false;
+  const track=getTrack(r.trackId);p.offroad=nearest(track,p.x,p.z)>track.width/2;if(p.offroad){p.boosting=false;if(p.padEffect==='boost'){p.padEffect=null;p.padUntil=0;}}
   const off=p.offroad;
   const a=trackAngle(track,p.x,p.z),delta=mod(a-p.prev+Math.PI,TAU)-Math.PI;
   const distance=mod(p.gate*STRIDE-p.prev,TAU);
@@ -52,7 +65,7 @@ function updateProgress(p,t,r) {
   const last=(p.gate-1)*STRIDE,fraction=mod(a-last+Math.PI,TAU)-Math.PI;
   p.progress=last+clamp(fraction,-STRIDE,STRIDE*.999);
   p.prev=a;
-  if(p.gate>LAPS*GATES){p.finish=round(t-r.start,3);p.progress=LAPS*TAU;p.boosting=false;}
+  if(p.gate>LAPS*GATES){p.finish=round(t-r.start,3);p.progress=LAPS*TAU;p.boosting=false;p.padEffect=null;p.padUntil=0;}
 }
 // Oriented rectangles approximate the visible car meshes (2.4 x 3.8).
 const HALF_WIDTH=1.20, HALF_LENGTH=1.92;
@@ -93,18 +106,18 @@ function resolveCollisions(players){
   for(let pass=0;pass<4;pass++){
     let changed=false;
     for(let i=0;i<active.length;i++)for(let j=i+1;j<active.length;j++)if(resolveCollision(active[i],active[j]))changed=true;
-    for(const p of active){p.x=clamp(p.x,-150,150);p.z=clamp(p.z,-130,130);}
+    for(const p of active){p.x=clamp(p.x,-175,175);p.z=clamp(p.z,-150,150);}
     if(!changed)break;
   }
 }
 function snapshot(r,t) {
   const racers=[...r.players.values()].sort((a,b)=>a.finish===null?(b.finish===null?b.progress-a.progress:1):b.finish===null?-1:a.finish-b.finish);
-  return packet('state',{host:r.host,trackId:r.trackId,phase:r.phase,simTime:round(t,5),countdown:Math.max(0,r.start-t),elapsed:Math.max(0,t-r.start),laps:LAPS,players:racers.map((p,i)=>({id:p.id,name:p.name,color:p.color,x:round(p.x,3),z:round(p.z,3),angle:round(p.angle,4),speed:round(p.speed,2),progress:round(p.progress,4),lap:clamp(1+Math.floor(p.progress/TAU),1,LAPS),place:i+1,boost:round(p.boost),boosting:p.boosting,offroad:p.offroad,finish:p.finish}))});
+  return packet('state',{host:r.host,trackId:r.trackId,phase:r.phase,simTime:round(t,5),countdown:Math.max(0,r.start-t),elapsed:Math.max(0,t-r.start),laps:LAPS,players:racers.map((p,i)=>({id:p.id,name:p.name,color:p.color,x:round(p.x,3),z:round(p.z,3),angle:round(p.angle,4),speed:round(p.speed,2),progress:round(p.progress,4),lap:clamp(1+Math.floor(p.progress/TAU),1,LAPS),place:i+1,boost:round(p.boost),boosting:p.boosting,offroad:p.offroad,padEffect:p.padEffect,padRemaining:round(Math.max(0,p.padUntil-t),2),finish:p.finish}))});
 }
 function createServer() {
   const { WebSocketServer, WebSocket } = require('ws');
   const rooms=new Map(),clients=new Map();
-  const assets = new Map([['/',['index.html','text/html; charset=utf-8']],['/assets/index.html',['index.html','text/html; charset=utf-8']],['/assets/style.css',['style.css','text/css; charset=utf-8']],['/assets/game.js',['game.js','text/javascript; charset=utf-8']],['/assets/render.js',['render.js','text/javascript; charset=utf-8']],['/assets/interpolation.mjs',['interpolation.mjs','text/javascript; charset=utf-8']],['/assets/tracks.mjs',['tracks.mjs','text/javascript; charset=utf-8']]]);
+  const assets = new Map([['/',['index.html','text/html; charset=utf-8']],['/assets/index.html',['index.html','text/html; charset=utf-8']],['/assets/style.css',['style.css','text/css; charset=utf-8']],['/assets/game.js',['game.js','text/javascript; charset=utf-8']],['/assets/render.js',['render.js','text/javascript; charset=utf-8']],['/assets/interpolation.mjs',['interpolation.mjs','text/javascript; charset=utf-8']],['/assets/tracks.mjs',['tracks.mjs','text/javascript; charset=utf-8']],['/assets/minimap.mjs',['minimap.mjs','text/javascript; charset=utf-8']]]);
   const files=new Map([...assets].map(([url,[file,type]])=>[url,{data:fs.readFileSync(path.join(__dirname,'public',file)),type}]));
   const server=http.createServer((req,res)=>{
     const url=(req.url||'/').split('?')[0];
@@ -172,5 +185,5 @@ function createServer() {
   server.on('close',()=>{clearInterval(timer);clearInterval(heartbeat);});
   return {server,rooms,clients,close};
 }
-if(require.main===module){const app=createServer();const port=Number(process.env.PORT||8000);app.server.listen(port,'0.0.0.0',()=>console.log(`APEX VALLEY listening on ${port}`));for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>app.close().then(()=>process.exit(0),()=>process.exit(1)));}
+if(require.main===module){const app=createServer();const port=Number(process.env.PORT||8000);app.server.listen(port,'0.0.0.0',()=>console.log(`ADAMOS RACER listening on ${port}`));for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>app.close().then(()=>process.exit(0),()=>process.exit(1)));}
 module.exports={createServer,spawn,step,contact,resolveCollision,resolveCollisions,velocity,A,B,LAPS,TAU,GATES,mod};
