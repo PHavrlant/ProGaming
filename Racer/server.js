@@ -5,6 +5,7 @@ const path = require('node:path');
 const { randomBytes, randomInt } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const {TRACKS,DEFAULT_TRACK,getTrack,point,tangent,trackAngle,nearest,padAt,TAU}=require('./public/tracks.mjs');
+const {driveBot,BOT_NAMES}=require('./ai');
 const A=DEFAULT_TRACK.a,B=DEFAULT_TRACK.b,LAPS = 3, GATES = 24, STRIDE = TAU / GATES;
 const COLORS = ['#ff644d','#49d9ff','#f8cb55','#a98bff','#68e5a3','#ff87c3','#f1f5f9','#ff9d47'];
 const MAX_ROOMS = 100, MAX_CLIENTS = 300;
@@ -17,7 +18,7 @@ const cleanName = s => typeof s === 'string' ? [...s.replace(/[\x00-\x1f\x7f]/g,
 function spawn(p,i,track=DEFAULT_TRACK) {
   const t=-.085-Math.floor(i/2)*.10,lateral=(i%2===0?-1:1)*2.65;
   const [x,z]=point(track,t,lateral),[dx,dz]=tangent(track,t),progress=trackAngle(track,x,z);
-  Object.assign(p,{x,z,angle:Math.atan2(dx,dz),speed:0,slip:0,progress,prev:progress,gate:0,finish:null,input:{},lastInput:-Infinity,boost:100,boosting:false,offroad:false,padId:null,padEffect:null,padUntil:0,padCooldown:Object.create(null)});
+  Object.assign(p,{x,z,angle:Math.atan2(dx,dz),speed:0,slip:0,progress,prev:progress,gate:0,finish:null,input:{},lastInput:-Infinity,boost:100,boosting:false,offroad:false,padId:null,padEffect:null,padUntil:0,padCooldown:Object.create(null),aiLane:null,impactSeq:0,impactStrength:0});
 }
 // Trigger on entry, not on every physics tick. Effects are authoritative and per-car.
 function applyPad(p,track,t,off){
@@ -93,6 +94,7 @@ function resolveCollision(a,b){
   a.x-=n[0]*correction;a.z-=n[1]*correction;b.x+=n[0]*correction;b.z+=n[1]*correction;
   const va=velocity(a),vb=velocity(b),rel=[vb[0]-va[0],vb[1]-va[1]],closing=dot(rel,n);
   if(closing<0){
+    if(closing < -2.5){for(const p of [a,b]){p.impactSeq=(p.impactSeq||0)+1;p.impactStrength=Math.min(1,-closing/25);}}
     const j=-(1+(closing < -2 ? .14 : 0))*closing/2;
     const tangent=[-n[1],n[0]],friction=clamp(-dot(rel,tangent)/2,-j*.20,j*.20);
     const ix=n[0]*j+tangent[0]*friction,iz=n[1]*j+tangent[1]*friction;
@@ -112,12 +114,12 @@ function resolveCollisions(players){
 }
 function snapshot(r,t) {
   const racers=[...r.players.values()].sort((a,b)=>a.finish===null?(b.finish===null?b.progress-a.progress:1):b.finish===null?-1:a.finish-b.finish);
-  return packet('state',{host:r.host,trackId:r.trackId,phase:r.phase,simTime:round(t,5),countdown:Math.max(0,r.start-t),elapsed:Math.max(0,t-r.start),laps:LAPS,players:racers.map((p,i)=>({id:p.id,name:p.name,color:p.color,x:round(p.x,3),z:round(p.z,3),angle:round(p.angle,4),speed:round(p.speed,2),progress:round(p.progress,4),lap:clamp(1+Math.floor(p.progress/TAU),1,LAPS),place:i+1,boost:round(p.boost),boosting:p.boosting,offroad:p.offroad,padEffect:p.padEffect,padRemaining:round(Math.max(0,p.padUntil-t),2),finish:p.finish}))});
+  return packet('state',{host:r.host,trackId:r.trackId,phase:r.phase,simTime:round(t,5),countdown:Math.max(0,r.start-t),elapsed:Math.max(0,t-r.start),laps:LAPS,players:racers.map((p,i)=>({id:p.id,name:p.name,color:p.color,bot:!!p.bot,x:round(p.x,3),z:round(p.z,3),angle:round(p.angle,4),speed:round(p.speed,2),slip:round(p.slip||0,2),impactSeq:p.impactSeq||0,impactStrength:round(p.impactStrength||0,2),progress:round(p.progress,4),lap:clamp(1+Math.floor(p.progress/TAU),1,LAPS),place:i+1,boost:round(p.boost),boosting:p.boosting,offroad:p.offroad,padEffect:p.padEffect,padRemaining:round(Math.max(0,p.padUntil-t),2),finish:p.finish}))});
 }
 function createServer() {
   const { WebSocketServer, WebSocket } = require('ws');
   const rooms=new Map(),clients=new Map();
-  const assets = new Map([['/',['index.html','text/html; charset=utf-8']],['/assets/index.html',['index.html','text/html; charset=utf-8']],['/assets/style.css',['style.css','text/css; charset=utf-8']],['/assets/game.js',['game.js','text/javascript; charset=utf-8']],['/assets/render.js',['render.js','text/javascript; charset=utf-8']],['/assets/interpolation.mjs',['interpolation.mjs','text/javascript; charset=utf-8']],['/assets/tracks.mjs',['tracks.mjs','text/javascript; charset=utf-8']],['/assets/minimap.mjs',['minimap.mjs','text/javascript; charset=utf-8']]]);
+  const assets = new Map([['/',['index.html','text/html; charset=utf-8']],['/assets/index.html',['index.html','text/html; charset=utf-8']],['/assets/style.css',['style.css','text/css; charset=utf-8']],['/assets/game.js',['game.js','text/javascript; charset=utf-8']],['/assets/render.js',['render.js','text/javascript; charset=utf-8']],['/assets/interpolation.mjs',['interpolation.mjs','text/javascript; charset=utf-8']],['/assets/tracks.mjs',['tracks.mjs','text/javascript; charset=utf-8']],['/assets/minimap.mjs',['minimap.mjs','text/javascript; charset=utf-8']],['/assets/audio.mjs',['audio.mjs','text/javascript; charset=utf-8']]]);
   const files=new Map([...assets].map(([url,[file,type]])=>[url,{data:fs.readFileSync(path.join(__dirname,'public',file)),type}]));
   const server=http.createServer((req,res)=>{
     const url=(req.url||'/').split('?')[0];
@@ -137,13 +139,13 @@ function createServer() {
     if(req.headers.origin){try{if(new URL(req.headers.origin).host!==req.headers.host)return reject(socket,'403 Forbidden');}catch{return reject(socket,'403 Forbidden');}}
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req));
   });
-  function send(p,data){if(p.ws.readyState===WebSocket.OPEN){if(p.ws.bufferedAmount>1024*1024){p.ws.terminate();return;}p.ws.send(JSON.stringify(data),err=>{if(err)p.ws.terminate();});}}
+  function send(p,data){if(p.ws?.readyState===WebSocket.OPEN){if(p.ws.bufferedAmount>1024*1024){p.ws.terminate();return;}p.ws.send(JSON.stringify(data),err=>{if(err)p.ws.terminate();});}}
   function broadcast(r,data){for(const p of r.players.values())send(p,data);}
-  const lobby=r=>packet('lobby',{code:r.code,host:r.host,trackId:r.trackId,phase:r.phase,players:[...r.players.values()].map(({id,name,color})=>({id,name,color}))});
-  const listing=()=>packet('rooms',{rooms:[...rooms.values()].filter(r=>r.phase==='lobby'&&r.players.size<8).map(r=>({code:r.code,trackId:r.trackId,host:r.players.get(r.host).name,count:r.players.size}))});
+  const lobby=r=>packet('lobby',{code:r.code,host:r.host,trackId:r.trackId,phase:r.phase,players:[...r.players.values()].map(({id,name,color,bot})=>({id,name,color,bot:!!bot}))});
+  const listing=()=>packet('rooms',{rooms:[...rooms.values()].filter(r=>r.phase==='lobby'&&r.players.size<8).map(r=>({code:r.code,trackId:r.trackId,host:r.players.get(r.host).name,count:r.players.size,bots:[...r.players.values()].filter(p=>p.bot).length}))});
   function listAll(){const data=listing();for(const p of clients.values())if(!p.room)send(p,data);}
   const error=(p,message)=>send(p,packet('error',{message}));
-  function leave(p){const r=rooms.get(p.room);p.room=null;if(!r)return;r.players.delete(p.id);if(!r.players.size)rooms.delete(r.code);else{if(r.host===p.id)r.host=r.players.keys().next().value;broadcast(r,lobby(r));}listAll();}
+  function leave(p){const r=rooms.get(p.room);p.room=null;if(!r)return;r.players.delete(p.id);const humans=[...r.players.values()].filter(q=>!q.bot);if(!humans.length)rooms.delete(r.code);else{if(r.host===p.id)r.host=humans[0].id;broadcast(r,lobby(r));}listAll();}
   function join(p,r){if(p.room)return error(p,'Nejdřív opusť současnou lobby.');if(r.phase!=='lobby'||r.players.size>=8)return error(p,'Lobby je plná nebo závod už začal.');const used=new Set([...r.players.values()].map(q=>q.color));p.color=COLORS.find(c=>!used.has(c));r.players.set(p.id,p);p.room=r.code;broadcast(r,lobby(r));listAll();}
   function newCode(){const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let code;do{code=Array.from({length:5},()=>alphabet[randomInt(alphabet.length)]).join('');}while(rooms.has(code));return code;}
   wss.on('connection',ws=>{
@@ -165,6 +167,14 @@ function createServer() {
       }else if(kind==='leave'){leave(p);send(p,packet('left'));send(p,listing());}
       else if(kind==='rooms')send(p,listing());
       else if(kind==='track'){if(r?.host!==p.id||r.phase!=='lobby')return error(p,'Trať může měnit pouze hostitel v lobby.');if(typeof d.trackId!=='string'||!Object.hasOwn(TRACKS,d.trackId))return error(p,'Neznámá trať.');r.trackId=d.trackId;broadcast(r,lobby(r));listAll();}
+      else if(kind==='bots'){
+        if(r?.host!==p.id||r.phase!=='lobby')return error(p,'AI soupeře může měnit pouze hostitel v lobby.');
+        const bots=[...r.players.values()].filter(q=>q.bot),humans=r.players.size-bots.length;
+        if(!Number.isInteger(d.count)||d.count<0||d.count>8-humans)return error(p,'Neplatný počet AI soupeřů.');
+        while(bots.length>d.count){r.players.delete(bots.pop().id);}
+        while(bots.length<d.count){const i=Array.from({length:7},(_,i)=>i).find(i=>!bots.some(q=>q.botIndex===i));const used=new Set([...r.players.values()].map(q=>q.color));const q={id:'ai-'+randomBytes(5).toString('hex'),name:BOT_NAMES[i],bot:true,botIndex:i,color:COLORS.find(c=>!used.has(c))};r.players.set(q.id,q);bots.push(q);}
+        broadcast(r,lobby(r));listAll();
+      }
       else if(kind==='start'&&r?.host===p.id&&r.phase==='lobby'){let i=0;for(const q of r.players.values())spawn(q,i++,getTrack(r.trackId));r.phase='countdown';r.start=now()+3.6;broadcast(r,snapshot(r,now()));listAll();}
       else if(kind==='reset'&&r?.host===p.id&&r.phase==='results'){r.phase='lobby';broadcast(r,lobby(r));listAll();}
     });
@@ -175,7 +185,7 @@ function createServer() {
     while(acc>=dt){acc-=dt;tick++;const sim=t-acc;
       for(const r of rooms.values()){
         if(r.phase==='countdown'&&sim>=r.start)r.phase='race';
-        if(r.phase==='race'){for(const p of r.players.values())step(p,dt,sim,r,true);resolveCollisions(r.players.values());for(const p of r.players.values())updateProgress(p,sim,r);const finished=[...r.players.values()].map(p=>p.finish).filter(f=>f!==null);if(finished.length===r.players.size||sim-r.start>360||(finished.length&&sim-r.start-Math.min(...finished)>60))r.phase='results';}
+        if(r.phase==='race'){for(const p of r.players.values())if(p.bot)driveBot(p,r,sim,dt);for(const p of r.players.values())step(p,dt,sim,r,true);resolveCollisions(r.players.values());for(const p of r.players.values())updateProgress(p,sim,r);const finished=[...r.players.values()].map(p=>p.finish).filter(f=>f!==null);if(finished.length===r.players.size||sim-r.start>360||(finished.length&&sim-r.start-Math.min(...finished)>60))r.phase='results';}
         if(['race','countdown','results'].includes(r.phase)&&tick%(r.phase==='results'?30:2)===0)broadcast(r,snapshot(r,sim));
       }
     }
@@ -186,4 +196,4 @@ function createServer() {
   return {server,rooms,clients,close};
 }
 if(require.main===module){const app=createServer();const port=Number(process.env.PORT||8000);app.server.listen(port,'0.0.0.0',()=>console.log(`ADAMOS RACER listening on ${port}`));for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>app.close().then(()=>process.exit(0),()=>process.exit(1)));}
-module.exports={createServer,spawn,step,contact,resolveCollision,resolveCollisions,velocity,A,B,LAPS,TAU,GATES,mod};
+module.exports={createServer,spawn,step,updateProgress,driveBot,contact,resolveCollision,resolveCollisions,velocity,A,B,LAPS,TAU,GATES,mod};

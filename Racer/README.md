@@ -1,4 +1,4 @@
-# Adamos Racer v1.5 — Low-poly multiplayer racer
+# Adamos Racer v1.8 — Low-poly multiplayer racer
 
 3D arkádový závod přímo v prohlížeči. Bez externích 3D modelů, CDN, databáze nebo API klíčů. Grafiku generuje čisté JavaScript/WebGL; Node.js a knihovna ws poskytuje statické soubory a WebSocket server.
 
@@ -35,13 +35,14 @@ Otevři `http://localhost:8000`. Ve druhé záložce nebo v jiném prohlížeči
 
 - Vytvoř lobby, zkopíruj kód nebo odkaz, případně vstup do veřejné lobby.
 - Hostitel vybírá trať v lobby; všichni hráči vidí stejný výběr a náhled. Mezi závody lze trať změnit.
-- Hostitel může spustit závod pro 1–8 jezdců. Jeden jezdec může trénovat sám.
+- Hostitel může spustit závod pro 1–8 jezdců, včetně až 7 AI soupeřů. V lobby nastav počet AI; boti obsazují startovní místa, takže před příchodem dalších lidí případně jejich počet sniž.
 - W/↑ plyn, S/↓ brzda a zpátečka, A/← a D/→ zatáčení, mezerník nitro. Dotyková zařízení mají virtuální ovladače.
 - Projeď tři kola. Mimo asfalt se zpomaluje; brány na okruhu je třeba projet postupně a správným směrem. Po skončení hostitel může spustit odvetu.
 - Po prvním dojetí čeká server na ostatní nejvýše 60 s; závod má limit 6 minut. Nedokončené jízdy mají DNF.
 
 ## Architektura
 
+- `ai.js`: serverové řízení AI soupeřů, kteří používají stejné vstupy, fyziku a kontrolní brány jako lidé.
 - `server.js`: autoritativní simulace 60 Hz, stav závodu přibližně 30 Hz, WebSocket `/ws`, `/health`, lobby, hostitel, odpojení hráčů, omezení velikosti a počtu zpráv.
 - `public/index.html`, `style.css`, `game.js`: české uživatelské rozhraní, vstupy, minimapa, klientská interpolace, lobby, výsledky.
 - `public/interpolation.mjs`: časově označené snímky serveru, adaptivní zásobník přibližně 85–180 ms, plynulé vykreslování mezi snímky, interpolace úhlů. Bez extrapolace skrz možné nárazy.
@@ -77,3 +78,24 @@ Každá trať má dvě zelené turbo plošky a dvě červené brzdicí plošky, 
 Hra se jmenuje Adamos Racer. Všechny čtyři okruhy mají více střídavých zatáček, větší rozměry a 24 kontrolních bran na kolo. Na minimapě a v náhledu v lobby zůstává pouze silueta trati, startovní čára a případně pozice hráčů. Plošky jsou viditelné až při jízdě. Při aktualizaci existující služby na Renderu můžeš ponechat původní jméno služby a URL; není třeba vytvářet nový Blueprint.
 
 Ověření v1.5: 17 automatizovaných testů prošlo, včetně geometrie všech čtyř tratí, simulovaných závodů, přenosu efektů mezi dvěma WebSocket klienty a skrytí plošek v 2D i 3D náhledu (testovací grafické rozhraní bez skutečného GPU). Použita lokální knihovna ws z Playwrightu. Skutečné zobrazení v prohlížeči a nasazení na Render nebyly ověřeny.
+
+## Verze 1.6 — AI soupeři
+
+Hostitel v lobby nastaví počet AI soupeřů od 0 do 8 minus počet skutečných hráčů. AI mají vlastní barvy a jména, označení AI v lobby, pořadí a výsledcích. Mezi závody je lze přidávat a odebírat. Boti jedou po všech čtyřech okruzích, upravují rychlost podle zatáček, používají nitro na rychlých úsecích, volí závodní stopu s ohledem na plošky a pokoušejí se vyhnout pomalejším vozům. Nejsou řízeni jazykovým modelem, nepotřebují API ani další závislosti. Používají stejné vstupy, fyziku, kolize a kontrolní brány jako lidé. Pokud poslední člověk odejde, server lobby včetně botů odstraní.
+
+Ověření v1.6: všech 22 automatizovaných testů prošlo, včetně závodu se sedmi AI a stojícím lidským vozem na každé ze čtyř tratí a integračního WebSocket testu přidávání, odebírání, limitu, přenosu stavu, hostitelských práv, odvety a odstranění opuštěné lobby. Použita lokálně dostupná knihovna ws z Playwrightu. Skutečné grafické zobrazení, instalace z npm a nasazení na Render nebyly ověřeny.
+
+## Verze 1.7 — rychlejší AI
+
+Vyšší cílové tempo 44–51,5 m/s, přesnější řízení, vyšší rychlost v zatáčkách, častější použití nitra a mírnější brzdění při předjíždění. Limity motoru, nitra, kolize a povrchy zůstávají společné pro všechny hráče.
+
+Průměrný čas tříkolového závodu se sedmi AI a stojícím lidským autem (deterministická simulace 60 Hz): Alpine 64,75 → 46,73 s; Red Canyon 69,31 → 51,96 s; Frost Pass 67,50 → 46,15 s; Neon District 74,36 → 52,22 s. Všech 28 botů dokončilo závod. Testy mají nově limit průměrného času pro každou trať.
+
+Ověření v1.7: všech 22 testů prošlo s lokálně dostupnou knihovnou ws z Playwrightu. Skutečné zobrazení v prohlížeči a nasazení na Render nebyly ověřeny.
+
+## Verze 1.8 — zvuky a rychlejší AI
+
+- AI má individuálně laděné tempo, rychlost v zatáčkách a využití nitra podle tratě. Průměrné časy tří kol (stejná simulace 7 AI + stojící hráč): Alpine 46,73 → 45,44 s; Red Canyon 51,96 → 49,42 s; Frost Pass 46,15 → 45,76 s; Neon District 52,22 → 51,47 s. Bez změny fyziky hráče.
+- `public/audio.mjs`: procedurální Web Audio, motor podle rychlosti a plynu, okolní motory se stereo směrem, smyk, povrch, nitro, náraz, plošky, odpočet a cílový signál. Zvuk se aktivuje po interakci uživatele; přepínač Zvuk: ON/OFF v záhlaví si pamatuje volbu v prohlížeči. Bez externích zvukových souborů.
+- Server posílá počítadlo a sílu nárazu a boční smyk pro zvukové efekty.
+- Ověření: 25 automatizovaných testů (ws z místní instalace Playwrightu; audio se simulovaným AudioContext). npm registr nebyl dostupný. Poslech skutečného zvuku a nasazení na Render nebyly ověřeny.

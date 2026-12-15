@@ -15,7 +15,7 @@ test('HTTP, two real WebSocket clients, lobby, host rights, race, nitro, host tr
     const base=`http://127.0.0.1:${port}`;
     assert.deepEqual(await (await fetch(base+'/health')).json(),{ok:true});
     assert.match(await (await fetch(base+'/')).text(),/ADAMOS RACER/);
-    for(const asset of ['game.js','style.css','render.js','interpolation.mjs','tracks.mjs','minimap.mjs'])assert.equal((await fetch(base+'/assets/'+asset)).status,200);
+    for(const asset of ['game.js','style.css','render.js','interpolation.mjs','tracks.mjs','minimap.mjs','audio.mjs'])assert.equal((await fetch(base+'/assets/'+asset)).status,200);
     assert.equal((await fetch(base+'/server.js')).status,404);
     const a=client(`ws://127.0.0.1:${port}/ws`),b=client(`ws://127.0.0.1:${port}/ws`);
     const aid=(await a.until('hello')).id,bid=(await b.until('hello')).id;
@@ -177,4 +177,41 @@ test('3D preview does not draw the separate pad mesh, but a racing frame does',a
   r.setTrack(track.id);draws=[];r.frame([],null,false,.016,0);const menu=[...draws];assert.equal(menu.length,1);
   draws=[];r.frame([],null,true,.016,16);assert.equal(draws.length,2);assert.equal(draws[0],menu[0]);assert.notEqual(draws[1],menu[0]);
  }}finally{delete globalThis.devicePixelRatio;}
+});
+
+const {driveBot,updateProgress}=require('../server');
+for(const track of Object.values(TRACKS))test(track.name+': seven AI racers finish with normal collision physics',()=>{
+ const r={trackId:track.id,start:0,players:new Map()},dt=1/60;
+ // A stationary human on the grid also uses the same collision system.
+ const human={id:'human'};spawn(human,0,track);r.players.set(human.id,human);
+ for(let j=0;j<7;j++){const p={id:'bot'+j,bot:true,botIndex:j};spawn(p,j+1,track);r.players.set(p.id,p);}
+ const bots=[...r.players.values()].filter(p=>p.bot);let t=0;
+ for(let i=0;i<60*180;i++){t=i*dt;for(const p of bots)driveBot(p,r,t,dt);for(const p of r.players.values())step(p,dt,t,r,true);resolveCollisions(r.players.values());for(const p of r.players.values())updateProgress(p,t,r);if(bots.every(p=>p.finish!==null))break;}
+ for(const p of bots){assert.notEqual(p.finish,null,`${p.id} stuck at gate ${p.gate}`);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<150);}
+ assert.ok(new Set(bots.map(p=>p.finish)).size>1);
+ const mean=bots.reduce((sum,p)=>sum+p.finish,0)/bots.length;
+ const maxMean={alpine:46.73,desert:51.96,snow:46.15,city:52.22}[track.id];
+ assert.ok(mean<maxMean,`${track.id}: AI mean race time ${mean} exceeds ${maxMean}s`);
+});
+test('AI lobby permissions, slots, movement, host transfer and bot-only cleanup',{timeout:20000},async()=>{
+ const app=createServer();app.server.listen(0,'127.0.0.1');await once(app.server,'listening');const url=`ws://127.0.0.1:${app.server.address().port}/ws`;
+ try{
+ const a=client(url),b=client(url);const aid=(await a.until('hello')).id,bid=(await b.until('hello')).id;
+ a.send('create',{name:'Host'});const lobby=await a.until('lobby');const r=app.rooms.get(lobby.code);
+ await sleep(150);a.send('bots',{count:7});const full=await a.until('lobby',m=>m.players.length===8);assert.equal(full.players.filter(p=>p.bot).length,7);assert.equal(new Set(full.players.map(p=>p.color)).size,8);
+ b.send('join',{code:r.code});await b.until('error');
+ await sleep(150);a.send('bots',{count:3});await a.until('lobby',m=>m.players.length===4);
+ await sleep(150);b.send('join',{code:r.code});await b.until('lobby');await a.until('lobby',m=>m.players.length===5);
+ await sleep(150);b.send('bots',{count:0});await b.until('error');assert.equal(r.players.size,5);
+ a.send('bots',{count:7});await a.until('error');assert.equal(r.players.size,5);
+ await sleep(150);a.send('bots',{count:0});await a.until('lobby',m=>m.players.length===2);await b.until('lobby',m=>m.players.length===2);
+ await sleep(150);a.send('bots',{count:2});await a.until('lobby',m=>m.players.length===4);await b.until('lobby',m=>m.players.length===4);
+ await sleep(150);a.send('start');await a.until('state',m=>m.phase==='countdown');await b.until('state',m=>m.phase==='race');
+ const active=await a.until('state',m=>m.phase==='race'&&m.players.some(p=>p.bot&&p.speed>5));assert.equal(active.players.filter(p=>p.bot).length,2);
+ a.send('bots',{count:0});await a.until('error');assert.equal(r.players.size,4);
+ // The first player in insertion order after host may be a bot, but the next host must be human.
+ a.ws.close();await b.until('lobby',m=>m.host===bid);assert.equal(r.host,bid);
+ for(const p of r.players.values())p.finish=10;await b.until('state',m=>m.phase==='results');b.send('reset');const rematch=await b.until('lobby',m=>m.phase==='lobby');assert.equal(rematch.players.filter(p=>p.bot).length,2);
+ await sleep(150);b.send('leave');await b.until('left');assert.equal(app.rooms.has(r.code),false);b.ws.close();
+ }finally{await app.close();}
 });
