@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101616"><title>NIGHTSHIFT / Outbreak</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<canvas id="view"></canvas><div id="vignette"></div>
+<div id="menu" class="menu">
+  <header><div class="brand"><div class="mark">N<span> / </span>S</div><div>FIELD OPERATIONS<span class="micro">QUARANTINE DIVISION</span></div></div><div class="connection"><i id="statusDot"></i><span id="status">CONNECTING</span></div></header>
+  <main class="shell">
+    <section class="intro">
+      <div class="eyebrow"><span class="line"></span> COOPERATIVE SURVIVAL FPS</div>
+      <h1>NIGHT<span>SHIFT</span><small>OUTBREAK</small></h1>
+      <p>The facility has fallen. Hold the perimeter, resupply between waves, and keep your squad alive until dawn.</p>
+      <div class="features"><span>01–06 OPERATIVES</span><span>5 WAVES</span><span>ONLINE CO-OP</span></div>
+      <div class="map-label"><span class="map-cross">+</span><div><b>SECTOR 04</b><small>Industrial yard / research lab / maintenance bay</small></div></div>
+    </section>
+    <section class="panel" id="browser">
+      <div class="panel-header"><div><div class="eyebrow">OPERATION BRIEFING</div><h2>Find your squad</h2></div><span class="live"><i></i> LIVE</span></div>
+      <label for="nickname">CALLSIGN</label><input id="nickname" maxlength="18" placeholder="Your name" value="Rookie" autocomplete="off">
+      <div class="rule"></div>
+      <label for="roomTitle">OPERATION NAME</label><input id="roomTitle" maxlength="28" value="Nightshift crew" autocomplete="off">
+      <label class="check"><input type="checkbox" id="private"> Private lobby · invite code only</label>
+      <button id="create" class="primary">CREATE LOBBY <span>→</span></button>
+      <div class="rule"></div>
+      <label for="joinCode">JOIN BY CODE</label><div class="inline"><input id="joinCode" maxlength="6" placeholder="A1B2C3" autocomplete="off"><button id="join" class="secondary">JOIN</button></div>
+      <div class="list-head"><label>OPEN OPERATIONS</label><button id="refresh" class="ghost" title="Refresh">↻</button></div><div id="rooms" class="room-list"><div class="empty">Searching for operations…</div></div>
+    </section>
+    <section class="panel hidden" id="lobby">
+      <div class="panel-header"><div><div class="eyebrow">SQUAD ASSEMBLY</div><h2 id="lobbyTitle">Operation</h2></div><span class="live"><i></i> LOBBY</span></div>
+      <div class="codebox"><div><label>INVITE CODE</label><strong id="lobbyCode">------</strong></div><button id="copy" class="secondary">COPY</button></div>
+      <div class="list-head"><label>SQUAD MEMBERS</label><span id="memberCount"></span></div>
+      <div id="members" class="member-list"></div>
+      <div class="details"><span>MAP<b>SECTOR 04</b></span><span>OBJECTIVE<b>5 WAVES</b></span></div>
+      <button id="ready" class="primary">READY</button><button id="start" class="primary hidden">DEPLOY SQUAD <span>→</span></button>
+      <p id="lobbyTip" class="hint">Share the invite code with your friends.</p><button id="leave" class="ghost block">← LEAVE OPERATION</button>
+    </section>
+  </main>
+  <footer><span>NIGHTSHIFT PROTOCOL / V.1.2</span><span>WASD · MOVE &nbsp; / &nbsp; MOUSE · AIM &nbsp; / &nbsp; R · RELOAD</span><span>INDEPENDENT GAME</span></footer>
+</div>
+<div id="gameUI" class="hidden">
+  <div id="scopeOverlay" class="scope-overlay hidden"><div class="scope-lens"><i class="scope-h"></i><i class="scope-v"></i><b></b><span>3×</span></div></div>
+  <div class="topbar"><div class="wave-info"><div class="micro">OPERATION STATUS</div><div id="wave">WAVE 01 / 05</div><div id="stage">PREPARE</div></div><div id="remaining" class="enemy-count"> <b>0</b> HOSTILES</div><div class="game-buttons"><button id="audio" class="small">SOUND ON</button><button id="exit" class="small">EXIT</button></div></div>
+  <div id="squad" class="squad"></div><div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmarker">×</div><div id="damage"></div>
+  <div id="bossHUD" class="boss-hud hidden"><div><strong>WARDEN</strong><span id="bossPhase">PHASE I</span><b id="bossHP"></b></div><div class="boss-track"><i id="bossHealth"></i></div><div id="bossAction" class="micro"></div></div>
+  <div id="announcement" class="announcement"></div>
+  <div id="doorHUD" class="door-hud hidden"><div class="door-head"><span id="doorName">SECURITY DOOR</span><strong id="doorStatus">OPEN</strong></div><div class="door-bars"><div><label>STRUCTURE <b id="doorHPText">120</b></label><div class="door-track"><i id="doorHP"></i></div></div><div><label>WELD <b id="doorWeldText">0%</b></label><div class="door-track"><i id="doorWeld"></i></div></div></div><div id="doorHint">E CLOSE · HOLD F WELD · HOLD V UNWELD</div></div>
+  <div class="hud-bottom"><div class="health"><div class="micro">VITALS</div><div><b id="hp">100</b> <span>HP</span></div><div class="bar"><i id="healthbar"></i></div></div><div class="credits"><div class="micro">CREDITS</div><b id="cash">₵100</b><div id="kills" class="micro">0 ELIMINATIONS</div></div><div class="ammo"><div id="weapon" class="micro">AR-17</div><div><b id="ammo">24</b> <span id="reserve">/ 144</span></div><div id="reloadStatus" class="micro">R · RELOAD</div><div id="scopeHint" class="micro hidden">RMB / Q · SCOPE</div><div class="grenade-readout"><span class="grenade-icon"></span><b id="grenadeCount">3</b><span>G · GRENADE</span></div></div></div>
+  <div id="shopToggle" class="shop-toggle hidden">B · SUPPLIES</div>
+  <div id="shop" class="shop hidden"><div class="panel-header"><div><div class="eyebrow">SUPPLY WINDOW</div><h2>Equipment</h2></div><button id="closeShop" class="ghost">✕</button></div><div class="shoplist"><button data-buy="ammo"><span>AMMO REFILL<small>Restock magazine and reserve</small></span><b>₵35</b></button><button data-buy="grenades"><span>GRENADE REFILL<small>Restock three grenades</small></span><b>₵40</b></button><button data-buy="heal"><span>MEDKIT<small>Restore full health</small></span><b>₵50</b></button><button data-buy="shotgun"><span>BREACH-8<small>Heavy close-range shotgun</small></span><b>₵230</b></button><button data-buy="smg"><span>VECTOR-9<small>Rapid-fire automatic SMG</small></span><b>₵260</b></button><button data-buy="sniper"><span>WATCHMAN-5<small>180 damage · 5 rounds · 3× scope</small></span><b>₵350</b></button></div><div class="hint">The next wave begins even with the shop open.</div></div>
+  <div id="capture" class="capture"><div class="eyebrow">SECTOR 04 / ACTIVE</div><h2>Ready to deploy?</h2><p>Click to lock the mouse and enter the action.</p><button id="play" class="primary">ENTER COMBAT <span>→</span></button><div class="hint">WASD MOVE · SHIFT SPRINT · LEFT CLICK FIRE · RIGHT CLICK / Q SCOPE · R RELOAD · G GRENADE · E DOOR · HOLD F WELD · HOLD V UNWELD · B SHOP · ESC RELEASE</div></div>
+  <div id="dead" class="dead hidden"><div class="eyebrow">SIGNAL LOST</div><h2>Operative down</h2><p>You redeploy if your squad clears this wave.</p></div>
+  <div id="touch" class="touch"><div id="joystick"><i id="stick"></i></div><div id="look"></div><button id="touchFire">FIRE</button><button id="touchReload">R</button><button id="touchGrenade">G</button><button id="touchScope" class="hidden">ZOOM</button><div id="touchDoors" class="hidden"><button id="touchDoor">DOOR</button><button id="touchWeld">WELD</button><button id="touchUnweld">CUT</button></div></div>
+</div>
+<div id="results" class="modal hidden"><div class="panel result-panel"><div class="eyebrow">OPERATION COMPLETE</div><h2 id="resultTitle"></h2><p id="resultInfo"></p><div id="scoreboard"></div><button id="again" class="primary">RETURN TO LOBBY</button><button id="home" class="secondary block">LEAVE SQUAD</button></div></div>
+<div id="toast" role="status"></div>
+<script type="module" src="/game.js"></script>
+</body></html>
