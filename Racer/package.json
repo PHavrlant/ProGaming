@@ -1,6 +1,6 @@
 {
   "name": "adamos-racer",
-  "version": "1.8.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Low-poly WebGL multiplayer racer with Node.js WebSocket server",
   "main": "server.js",

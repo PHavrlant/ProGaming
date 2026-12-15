@@ -1,4 +1,4 @@
-import {DEFAULT_TRACK,getTrack,point as roadPoint,nearest,getPads,padPoint,PAD_COLORS,TAU} from './tracks.mjs';
+import {DEFAULT_TRACK,getTrack,point as roadPoint,nearest,getPads,padPoint,PAD_COLORS,getGates,CHECKPOINT_COLOR,TAU} from './tracks.mjs';
 const hex=h=>[parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];
 const sub=(a,b)=>a.map((v,i)=>v-b[i]);const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];const norm=a=>{let l=Math.hypot(...a)||1;return a.map(v=>v/l)};
 function mul(a,b){let o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o}
@@ -19,6 +19,17 @@ function makeWorld(track){
  for(let i=0;i<12;i++)for(let j=0;j<2;j++)segment(-.019+j*.019,-.019+(j+1)*.019,-w+i*2*w/12,-w+(i+1)*2*w/12,.085,(i+j)%2?'#f0efdc':'#202b30');
  for(let l of [-w-2.2,w+2.2]){let p=point(0,l);m.box(p[0],3.1,p[2],.8,6.2,.8,'#243b3d');m.box(p[0],.45,p[2],1.6,.9,1.6,'#d7d9ca')}
  const start=point(0);m.box(start[0],6,0,2*w+5,1.05,.8,'#243b3d');m.box(start[0],6.05,-.46,10,.5,.1,'#d9ff65');for(let i=0;i<5;i++)m.box(start[0]-2+i,5.25,-.2,.48,.35,.55,'#e35e49');
+ // Visible checkpoint gates match the exact server crossing lines.
+ for(const g of getGates(track).slice(1)){
+  const v=(l,f,y)=>{const [x,z]=padPoint(g,l,f);return [x,y,z]};
+  m.quad(v(-w,-.32,.13),v(-w,.32,.13),v(w,.32,.13),v(w,-.32,.13),CHECKPOINT_COLOR);
+  for(const l of [-w-.45,w+.45]){const [x,z]=padPoint(g,l,0);m.box(x,2.1,z,.65,4.2,.65,'#244b62');m.box(x,3.8,z,.85,.85,.85,CHECKPOINT_COLOR);}
+  // Orient the overhead beam to the gate normal, not to the world axes.
+  const beam=new Mesh();beam.box(0,4.5,0,2*w+1.5,.75,.55,'#244b62');
+  for(let i=0;i<g.index;i++)beam.box((i-(g.index-1)/2)*.7,4.5,-.29,.35,.48,.08,CHECKPOINT_COLOR);
+  for(let i=0;i<beam.v.length;i+=9){const [x,z]=padPoint(g,beam.v[i],beam.v[i+2]),nx=beam.v[i+3],nz=beam.v[i+5];beam.v[i]=x;beam.v[i+2]=z;beam.v[i+3]=nx*g.fz+nz*g.fx;beam.v[i+5]=-nx*g.fx+nz*g.fz;}
+  m.v.push(...beam.v);
+ }
  if(theme==='alpine')for(let i=0;i<32;i++){let t=i*TAU/32,u=(i+1)*TAU/32;m.tri([-8,-.07,0],[-8+25*Math.cos(u),-.07,25*Math.sin(u)],[-8+25*Math.cos(t),-.07,25*Math.sin(t)],i%3===0?'#72b0b4':'#5d9fa8')}
  for(let i=0;i<300;i++){
   let x=(rnd()-.5)*360,z=(rnd()-.5)*290;if(nearest(track,x,z)<w+12||(theme==='alpine'&&Math.hypot(x+8,z)<31))continue;

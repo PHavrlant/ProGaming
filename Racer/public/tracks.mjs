@@ -44,3 +44,21 @@ export function getPads(track){
 }
 export function padPoint(p,l,f){return [p.x+l*p.fz+f*p.fx,p.z-l*p.fx+f*p.fz];}
 export function padAt(track,x,z){return getPads(track).find(p=>{const dx=x-p.x,dz=z-p.z;return Math.abs(dx*p.fz-dz*p.fx)<=p.width/2&&Math.abs(dx*p.fx+dz*p.fz)<=p.length/2;})||null;}
+
+// Start/finish plus two mandatory, full-width checkpoint lines.
+export const CHECKPOINT_COLOR='#69d9ff';
+const gatesByTrack=new Map();
+export function getGates(track){
+ if(!gatesByTrack.has(track.id))gatesByTrack.set(track.id,Object.freeze([0,TAU/3,2*TAU/3].map((t,index)=>{
+  const [x,z]=center(track,t),[dx,dz]=tangent(track,t),n=Math.hypot(dx,dz);
+  return Object.freeze({index,t,x,z,fx:dx/n,fz:dz/n,width:track.width});
+ })));
+ return gatesByTrack.get(track.id);
+}
+// Sweep the actual movement segment through the line, in the forward direction.
+export function crossesGate(g,x0,z0,x1,z1){
+ const d0=(x0-g.x)*g.fx+(z0-g.z)*g.fz,d1=(x1-g.x)*g.fx+(z1-g.z)*g.fz;
+ if(!(d0<0&&d1>=0))return false;
+ const f=-d0/(d1-d0),x=x0+(x1-x0)*f-g.x,z=z0+(z1-z0)*f-g.z;
+ return Math.abs(x*g.fz-z*g.fx)<=g.width/2+1e-8;
+}

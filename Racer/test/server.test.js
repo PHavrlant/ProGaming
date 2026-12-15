@@ -9,13 +9,13 @@ function client(url){
   ws.addEventListener('message',e=>{queue.push(JSON.parse(e.data));wake?.();});
   return {ws,send:(type,data={})=>ws.send(JSON.stringify({type,...data})),async until(type,pred=()=>true){const deadline=Date.now()+8000;while(Date.now()<deadline){while(queue.length){const m=queue.shift();if(m.type===type&&pred(m))return m;}await new Promise(resolve=>{const timer=setTimeout(()=>{wake=null;resolve();},Math.min(100,Math.max(1,deadline-Date.now())));wake=()=>{clearTimeout(timer);wake=null;resolve();};});}throw Error('Timed out waiting for '+type);}};
 }
-test('HTTP, two real WebSocket clients, lobby, host rights, race, nitro, host transfer and rematch',{timeout:20000},async()=>{
+test('HTTP, two real WebSocket clients, lobby, host rights, race, no manual boost, host transfer and rematch',{timeout:20000},async()=>{
   const app=createServer();app.server.listen(0,'127.0.0.1');await once(app.server,'listening');const port=app.server.address().port;
   try{
     const base=`http://127.0.0.1:${port}`;
     assert.deepEqual(await (await fetch(base+'/health')).json(),{ok:true});
     assert.match(await (await fetch(base+'/')).text(),/ADAMOS RACER/);
-    for(const asset of ['game.js','style.css','render.js','interpolation.mjs','tracks.mjs','minimap.mjs','audio.mjs'])assert.equal((await fetch(base+'/assets/'+asset)).status,200);
+    for(const asset of ['game.js','style.css','render.js','interpolation.mjs','tracks.mjs','minimap.mjs','audio.mjs','music.mjs','controls.mjs','race-theme.wav'])assert.equal((await fetch(base+'/assets/'+asset)).status,200);
     assert.equal((await fetch(base+'/server.js')).status,404);
     const a=client(`ws://127.0.0.1:${port}/ws`),b=client(`ws://127.0.0.1:${port}/ws`);
     const aid=(await a.until('hello')).id,bid=(await b.until('hello')).id;
@@ -30,7 +30,7 @@ test('HTTP, two real WebSocket clients, lobby, host rights, race, nitro, host tr
     const running=await a.until('state',m=>m.phase==='race');assert.equal(running.trackId,'alpine');const initial=running.players.find(p=>p.id===aid);
     for(let i=0;i<22;i++){a.send('input',{up:true,boost:true});await sleep(50);}
     const moved=(await b.until('state',m=>m.players.some(p=>p.id===aid&&p.speed>10))).players.find(p=>p.id===aid);
-    assert.ok(moved.speed>10);assert.ok(moved.boost<100);assert.ok(moved.z>initial.z);
+    assert.ok(moved.speed>10);assert.equal('boost' in moved,false);assert.equal('boosting' in moved,false);assert.equal('boost' in app.rooms.get(r.code).players.get(aid).input,false);assert.ok(moved.z>initial.z);
     // Place both cars on the track with overlapping bumpers and verify server-driven impact.
     const racers=app.rooms.get(r.code).players;const pa=racers.get(aid),pb=racers.get(bid);
     const [startX]=point(TRACKS.alpine,0);Object.assign(pa,{x:startX,z:0,angle:0,speed:30,slip:0,input:{}});Object.assign(pb,{x:startX,z:3.3,angle:0,speed:0,slip:0,input:{}});
@@ -55,7 +55,7 @@ test('actual physics autopilot completes all checkpoints and 3 laps',()=>{
   const p={};spawn(p,0);const r={start:0},dt=1/60;
   for(let i=0;i<24000;i++){
     const t=trackAngle(TRACKS.alpine,p.x,p.z),[x,z]=point(TRACKS.alpine,t+.065),target=Math.atan2(x-p.x,z-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;
-    p.input={up:p.speed<25,down:false,left:err>.025,right:err<-.025,boost:false};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;
+    p.input={up:p.speed<25,down:false,left:err>.025,right:err<-.025};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;
   }
   assert.notEqual(p.finish,null);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<180);console.log('Autopilot: '+p.finish+' s');
 });
@@ -111,9 +111,9 @@ for(const track of Object.values(TRACKS)){
   for(let i=0;i<8;i++){const q={};spawn(q,i,track);assert.ok(nearest(track,q.x,q.z)<track.width/2);}
   for(let i=0;i<24000;i++){const t=trackAngle(track,p.x,p.z),[x,z]=point(track,t+.065),target=Math.atan2(x-p.x,z-p.z),err=mod(target-p.angle+Math.PI,TAU)-Math.PI;p.input={up:p.speed<25,left:err>.025,right:err<-.025};p.lastInput=i*dt;step(p,dt,i*dt,r);if(p.finish!==null)break;}
   assert.notEqual(p.finish,null);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<180);
-  spawn(p,0,track);[p.x,p.z]=point(track,0,track.width/2+12);p.angle=0;p.speed=30;p.slip=6;p.input={up:true,boost:true};p.lastInput=0;step(p,dt,0,r);assert.equal(p.offroad,true);assert.equal(p.boosting,false);assert.ok(p.speed<30);assert.ok(Math.abs(p.slip-6*Math.exp(-track.grip*dt))<1e-8);
+  spawn(p,0,track);[p.x,p.z]=point(track,0,track.width/2+12);p.angle=0;p.speed=30;p.slip=6;p.input={up:true};p.lastInput=0;step(p,dt,0,r);assert.equal(p.offroad,true);assert.ok(p.speed<30);assert.ok(Math.abs(p.slip-6*Math.exp(-track.grip*dt))<1e-8);
   for(let i=1;i<30;i++){p.lastInput=i*dt;step(p,dt,i*dt,r);}assert.ok(p.speed<30);assert.ok(p.offroad);
-  [p.x,p.z]=point(track,0);p.speed=0;p.slip=0;p.lastInput=1;step(p,dt,1,r);assert.equal(p.offroad,false);assert.equal(p.boosting,true);
+  [p.x,p.z]=point(track,0);p.speed=0;p.slip=0;p.lastInput=1;step(p,dt,1,r);assert.equal(p.offroad,false);assert.ok(p.speed>0);
  });
 }
 
@@ -131,14 +131,14 @@ test('all 16 pads are distinct, on asphalt, and match their shared geometry',()=
 test('boost and slowdown activate once per entry, expire, and respect cooldown and offroad',()=>{
  const track=TRACKS.alpine,r={trackId:track.id,start:0},p={},dt=1/60;spawn(p,0,track);
  const boost=getPads(track).find(p=>p.type==='boost'),slow=getPads(track).find(p=>p.type==='slow');
- const enter=(pad,t,speed)=>{Object.assign(p,{x:pad.x,z:pad.z,angle:Math.atan2(pad.fx,pad.fz),speed,slip:0,input:{up:true,boost:true},lastInput:t});step(p,dt,t,r,true);};
+ const enter=(pad,t,speed)=>{Object.assign(p,{x:pad.x,z:pad.z,angle:Math.atan2(pad.fx,pad.fz),speed,slip:0,input:{up:true},lastInput:t});step(p,dt,t,r,true);};
  enter(boost,0,40);assert.equal(p.padEffect,'boost');assert.ok(p.speed>51);assert.equal(p.padUntil,1.5);
  enter(boost,.1,30);assert.ok(p.speed<31);assert.equal(p.padUntil,1.5);
  [p.x,p.z]=point(track,0);step(p,dt,.2,r,true);enter(boost,.3,30);assert.ok(p.speed<31);
  [p.x,p.z]=point(track,0);step(p,dt,1.6,r,true);assert.equal(p.padEffect,null);
  enter(boost,2.6,40);assert.equal(p.padEffect,'boost');assert.ok(p.speed>51);
- [p.x,p.z]=point(track,0,track.width/2+12);step(p,dt,2.7,r,true);assert.equal(p.padEffect,null);assert.equal(p.boosting,false);
- enter(slow,3,40);assert.equal(p.padEffect,'slow');assert.ok(p.speed<24);assert.equal(p.boosting,false);assert.equal(p.padUntil,4.25);
+ [p.x,p.z]=point(track,0,track.width/2+12);step(p,dt,2.7,r,true);assert.equal(p.padEffect,null);
+ enter(slow,3,40);assert.equal(p.padEffect,'slow');assert.ok(p.speed<24);assert.equal(p.padUntil,4.25);
  enter(slow,3.1,10);assert.ok(p.speed>9.9);assert.equal(p.padUntil,4.25);
  [p.x,p.z]=point(track,0);step(p,dt,4.3,r,true);assert.equal(p.padEffect,null);
  spawn(p,0,track);assert.equal(p.padEffect,null);assert.equal(Object.keys(p.padCooldown).length,0);
@@ -190,7 +190,8 @@ for(const track of Object.values(TRACKS))test(track.name+': seven AI racers fini
  for(const p of bots){assert.notEqual(p.finish,null,`${p.id} stuck at gate ${p.gate}`);assert.equal(p.gate,LAPS*GATES+1);assert.ok(p.finish<150);}
  assert.ok(new Set(bots.map(p=>p.finish)).size>1);
  const mean=bots.reduce((sum,p)=>sum+p.finish,0)/bots.length;
- const maxMean={alpine:46.73,desert:51.96,snow:46.15,city:52.22}[track.id];
+ // No manual nitro for AI or humans; benchmark the new shared speed limit.
+ const maxMean=75;
  assert.ok(mean<maxMean,`${track.id}: AI mean race time ${mean} exceeds ${maxMean}s`);
 });
 test('AI lobby permissions, slots, movement, host transfer and bot-only cleanup',{timeout:20000},async()=>{
@@ -214,4 +215,54 @@ test('AI lobby permissions, slots, movement, host transfer and bot-only cleanup'
  for(const p of r.players.values())p.finish=10;await b.until('state',m=>m.phase==='results');b.send('reset');const rematch=await b.until('lobby',m=>m.phase==='lobby');assert.equal(rematch.players.filter(p=>p.bot).length,2);
  await sleep(150);b.send('leave');await b.until('left');assert.equal(app.rooms.has(r.code),false);b.ws.close();
  }finally{await app.close();}
+});
+
+const {getGates,crossesGate,CHECKPOINT_COLOR}=require('../public/tracks.mjs');
+// Follow real movement segments across each circuit (rather than teleporting across a gate).
+function course(p,track,r,from,to,lateral=()=>0){
+ for(let t=from;t<to;t+=.003){const a=Math.min(t+.003,to);[p.x,p.z]=point(track,a,lateral(a));updateProgress(p,100+a,r);}
+}
+for(const track of Object.values(TRACKS))test(track.name+': offroad excursion between checkpoints still counts all laps',()=>{
+ const p={},r={trackId:track.id,start:0};spawn(p,0,track);
+ let offroadSeen=false;
+ for(let lap=0;lap<LAPS;lap++){
+  const from=lap===0?-.075:lap*TAU+.02,to=(lap+1)*TAU+.02;
+  // Cross the former hidden gate at TAU/4 while off the road.
+  for(let t=from;t<to;t+=.003){let a=Math.min(t+.003,to),local=a-lap*TAU;
+   const lateral=(track.width/2+5)*Math.max(0,1-Math.abs(local-Math.PI/2)/.3);
+   [p.x,p.z]=point(track,a,lateral);updateProgress(p,100+a,r);offroadSeen ||= p.offroad;
+  }
+  assert.equal(p.gate,(lap+1)*GATES+1);
+ }
+ assert.ok(offroadSeen);assert.notEqual(p.finish,null);
+});
+test('missing checkpoint 1 or 2 invalidates only that lap; next valid lap counts',()=>{
+ const track=TRACKS.alpine,r={trackId:track.id,start:0};
+ for(const missed of [1,2]){
+  const p={};spawn(p,0,track);const target=getGates(track)[missed].t;
+  course(p,track,r,-.075,TAU+.02,a=>(track.width/2+5)*Math.max(0,1-Math.abs(a-target)/.35));
+  assert.equal(p.gate,1);assert.equal(p.finish,null);assert.ok(p.lapMissedUntil>100+TAU);
+  course(p,track,r,TAU+.02,2*TAU+.02);assert.equal(p.gate,4);assert.equal(p.lapMissedUntil,0);
+ }
+});
+test('checkpoint is a bounded forward crossing, not a radial angle or reverse crossing',()=>{
+ for(const track of Object.values(TRACKS))for(const g of getGates(track)){
+  const [x0,z0]=padPoint(g,0,-.8),[x1,z1]=padPoint(g,0,.8);
+  assert.ok(crossesGate(g,x0,z0,x1,z1));assert.equal(crossesGate(g,x1,z1,x0,z0),false);
+  const [a,b]=padPoint(g,g.width/2+.1,-.8),[c,d]=padPoint(g,g.width/2+.1,.8);
+  assert.equal(crossesGate(g,a,b,c,d),false);
+  assert.equal(crossesGate(g,x0,z0,x0,z0),false);
+ }
+});
+test('checkpoint order is enforced and initial start crossing does not count a lap',()=>{
+ const track=TRACKS.alpine,r={trackId:track.id,start:0},p={};spawn(p,0,track);
+ function pass(g,reverse=false){[p.prevX,p.prevZ]=padPoint(g,0,reverse?.5:-.5);[p.x,p.z]=padPoint(g,0,reverse?-.5:.5);updateProgress(p,1,r);}
+ const [start,cp1,cp2]=getGates(track);
+ pass(start);assert.equal(p.gate,1);pass(cp2);assert.equal(p.gate,1);pass(cp1,true);assert.equal(p.gate,1);pass(cp1);assert.equal(p.gate,2);pass(cp1);assert.equal(p.gate,2);pass(cp2);assert.equal(p.gate,3);pass(start,true);assert.equal(p.gate,3);pass(start);assert.equal(p.gate,4);
+});
+test('race minimap shows exactly two checkpoints but no pads; lobby hides checkpoints',async()=>{
+ const {drawMap}=await import('../public/minimap.mjs');
+ const labels=[],strokes=[],g={clearRect(){},beginPath(){},closePath(){},moveTo(){},lineTo(){},stroke(){strokes.push(this.strokeStyle)},fillText(t){labels.push(t)}};
+ const c={width:180,height:126,getContext:()=>g};drawMap(c,[],TRACKS.alpine,null,true);
+ assert.deepEqual(labels,['1','2']);assert.deepEqual(strokes,['#c3d4c86e','#354a4b','#d9ff65',CHECKPOINT_COLOR,CHECKPOINT_COLOR]);
 });
