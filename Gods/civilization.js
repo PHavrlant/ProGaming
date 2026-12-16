@@ -1,6 +1,6 @@
 'use strict';
 const {N,SIZE,idx}=require('./world');
-const DT=.05,ECON=.5,MAX_BUILDINGS=150,LINK=15,HUB_LINK=25;
+const DT=.05,ECON=.5,MAX_BUILDINGS=220,LINK=15,HUB_LINK=25;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const TYPES={
  settlement:{name:'Osada',r:2.1,description:'Založí osadu s osmi obyvateli. Při dostatku zdrojů sama staví domy.'},
@@ -10,7 +10,11 @@ const TYPES={
  wind:{name:'Větrná elektrárna',r:1.15,description:'Vyrábí energii. Na vyšších místech je účinnější.'},
  solar:{name:'Solární elektrárna',r:1.7,description:'Vyrábí energii ve dne, méně za deště.'},
  fish:{name:'Rybářství',r:1.45,description:'Získává potraviny z blízké hlubší vody.'},
- hub:{name:'Zásobovací centrum',r:1.55,description:'Spojuje stavby do delší sítě a zvětšuje sklady vody, jídla i energie.'}
+ hub:{name:'Zásobovací centrum',r:1.55,description:'Spojuje stavby do delší sítě a zvětšuje sklady vody, jídla i energie.'},
+ warehouse:{name:'Velký sklad',r:1.65,description:'Zvyšuje zásoby vody a jídla.'},
+ greenhouse:{name:'Skleník',r:1.9,description:'Účinnější zemědělství. Vyrábí více jídla při mírné spotřebě vody.'},
+ battery:{name:'Akumulátor',r:1.45,description:'Ukládá velké množství energie pro noc nebo výpadky.'},
+ monument:{name:'Monument',r:1.7,description:'Zvyšuje obnovu many civilizace.'}
 };
 const RES=['water','food','energy'];
 const names=['Borová','Říční','Kamenná','Jezerní','Lučná','Větrná','Slunečná','Dubová','Údolní','Pobřežní'];
@@ -45,14 +49,14 @@ function validBuild(w,type,x,z){
  if(heatAt(w,x,z,def.r)>.035)return {ok:false,error:'Horká láva! Počkej, až vychladne.'};
  if(type!=='hydro'&&(s.height<.05||s.depth>.18||s.maxDepth>.45))return {ok:false,error:'Vyber suchý terén nad hladinou.'};
  if(type==='settlement'&&s.slope>1.8)return {ok:false,error:'Nejprve zarovnej místo pro osadu.'};
- if(type==='farm'&&s.slope>1.35)return {ok:false,error:'Pole potřebuje rovný terén.'};
- if(!['settlement','farm','hydro'].includes(type)&&s.slope>2.65)return {ok:false,error:'Terén je příliš strmý.'};
+ if(['farm','greenhouse'].includes(type)&&s.slope>1.35)return {ok:false,error:'Pole potřebuje rovný terén.'};
+ if(!['settlement','farm','greenhouse','hydro'].includes(type)&&s.slope>2.65)return {ok:false,error:'Terén je příliš strmý.'};
  return {ok:true,x,z};
 }
 function makeStock(){return {water:35,food:35,energy:22}}
-function build(w,type,x,z){
+function build(w,type,x,z,owner=null){
  const check=validBuild(w,type,x,z);if(!check.ok)return check;
- const id=w.nextId++, b={id,type,x:check.x,z:check.z,name:type==='settlement'?names[(id-1)%names.length]+' '+id:TYPES[type].name,health:100,output:0,flow:0,flowAngle:0,status:'Výstavba',group:0,linked:false};
+ const id=w.nextId++, b={id,type,owner,x:check.x,z:check.z,name:type==='settlement'?names[(id-1)%names.length]+' '+id:TYPES[type].name,health:100,output:0,flow:0,flowAngle:0,status:'Výstavba',group:0,linked:false};
  if(type==='settlement')Object.assign(b,{population:8,stock:makeStock(),capacity:{water:48,food:48,energy:32},balance:{water:0,food:0,energy:0},supply:{water:1,food:1,energy:1},trend:0,progress:0,houses:[],housing:8,condition:'Nová osada'});
  w.buildings.push(b);return {ok:true,building:b};
 }
@@ -67,7 +71,7 @@ function linkedGroups(w){
  const root=i=>{while(par[i]!==i){par[i]=par[par[i]];i=par[i]}return i};
  const edges=[];
  for(let i=0;i<bs.length;i++)for(let j=i+1;j<bs.length;j++){
-  const a=bs[i],b=bs[j];if(a.health<12||b.health<12||a.online===false||b.online===false)continue;
+  const a=bs[i],b=bs[j];if((a.owner??null)!==(b.owner??null))continue;if(a.health<12||b.health<12||a.online===false||b.online===false)continue;
   const range=a.type==='hub'||b.type==='hub'?HUB_LINK:LINK;
   if(dist(a,b)<=range){let A=root(i),B=root(j);if(A!==B){par[B]=A;edges.push([a.id,b.id]);}}
  }
@@ -147,24 +151,26 @@ function economy(w,dt=ECON){
  for(const b of w.buildings){
   let s=sample(w,b.x,b.z,TYPES[b.type].r*.83);
   const flood=b.type==='hydro'?0:b.type==='fish'?Math.max(0,s.depth-.65):s.depth;
-  const steep=b.type==='hydro'?0:Math.max(0,s.slope-(b.type==='farm'?1.5:2.4));
+  const steep=b.type==='hydro'?0:Math.max(0,s.slope-(['farm','greenhouse'].includes(b.type)?1.5:2.4));
   const heat=heatAt(w,b.x,b.z,TYPES[b.type].r);
   const damage=Math.max(0,flood-.17)*7+steep*1.7+Math.min(18,heat*38);
   b.health=clamp(b.health+(damage>0?-Math.min(20,damage):1.1)*dt,0,100);
-  b.flood=flood;b.heat=heat;b.online=heat<.06&&b.health>=12&&(b.type==='hydro'||flood<.35)&&(b.type!=='farm'||s.slope<1.5);
+  b.flood=flood;b.heat=heat;b.online=heat<.06&&b.health>=12&&(b.type==='hydro'||flood<.35)&&(!['farm','greenhouse'].includes(b.type)||s.slope<1.5);
   b.output=0;b.status=b.online?'Připraveno':heat>=.06?'Zasaženo lávou':flood>=.35?'Zatopeno':b.health<12?'Poškozeno':'Strmý terén';
   b.linked=false;b.group=0;
  }
  const groups=linkedGroups(w);
  for(const g of groups.groups){
-  const villages=g.filter(b=>b.type==='settlement'),hubs=g.filter(b=>b.type==='hub'&&b.online);
+  const villages=g.filter(b=>b.type==='settlement'),hubs=g.filter(b=>b.type==='hub'&&b.online),warehouses=g.filter(b=>b.type==='warehouse'&&b.online),batteries=g.filter(b=>b.type==='battery'&&b.online);
+  const owner=g[0].owner??null;
   const group=Math.min(...g.map(b=>b.id));for(const b of g){b.group=group;b.linked=villages.length>0;}
   const pop=villages.reduce((s,b)=>s+b.population,0);let production={water:0,food:0,energy:0},demand={water:pop*.105,food:pop*.12,energy:pop*.075},stock={water:0,food:0,energy:0};
   const pools={water:0,food:0,energy:0};
   const caps={water:0,food:0,energy:0};
   for(const v of villages){
    const extra=hubs.length*75/Math.max(1,villages.length);
-   v.capacity={water:Math.max(40,18+v.population*3.6)+extra,food:Math.max(40,18+v.population*3.6)+extra,energy:Math.max(28,14+v.population*2.7)+extra};
+   const foodWater=warehouses.length*110/Math.max(1,villages.length),energyStorage=batteries.length*190/Math.max(1,villages.length);
+   v.capacity={water:Math.max(40,18+v.population*3.6)+extra+foodWater,food:Math.max(40,18+v.population*3.6)+extra+foodWater,energy:Math.max(28,14+v.population*2.7)+extra+energyStorage};
    for(const r of RES){stock[r]+=Math.max(0,v.stock[r]||0);caps[r]+=v.capacity[r];}
   }
   const pumps=[],farms=[];
@@ -184,14 +190,18 @@ function economy(w,dt=ECON){
     const potential=Math.min(5.4,depth*2.8)*eff;
     if(potential>.04&&villages.length){pumps.push({b,wet,potential,need:.38+potential*.11});b.status='Čerpá vodu';}
     else b.status=!villages.length?'Bez napojené osady':'Bez vody v dosahu';
-   }else if(b.type==='farm'){
+   }else if(b.type==='farm'||b.type==='greenhouse'){
     const s=sample(w,b.x,b.z,2);
     const fertility=clamp(1.05-Math.max(0,s.height-6)*.045-s.slope*.12,.3,1);
-    farms.push({b,need:.65*(drought?1.65:1)*eff,potential:4.7*fertility*eff});b.status='Pole';
+    const advanced=b.type==='greenhouse';
+    farms.push({b,need:(advanced?.8:.65)*(drought?1.65:1)*eff,potential:(advanced?7.8:4.7)*fertility*eff});b.status=advanced?'Skleník':'Pole';
    }else if(b.type==='fish'){
     const wet=nearbyWet(w,b.x,b.z,4.2,.30),fish=Math.min(1,wet.length/14);
     b.output=3.0*fish*eff;production.food+=b.output;b.status=fish>.1?'Loví ryby':'Bez hluboké vody';
    }else if(b.type==='hub')b.status='Přenos a sklady';
+   else if(b.type==='warehouse')b.status='Zásoby vody a jídla';
+   else if(b.type==='battery')b.status='Ukládání energie';
+   else if(b.type==='monument')b.status='Obnova many';
   }
   // Allocate power fairly between housing and pumps. The stock can buffer a night.
   const farmNeed=farms.reduce((s,p)=>s+p.need,0),waterNeed=demand.water+farmNeed;
@@ -228,7 +238,7 @@ function economy(w,dt=ECON){
    else if(danger>.25||b.health<25){rate=-Math.min(2.2,.28+danger*.58);b.condition='Záplavy / poškození';}
    else if(minRatio<.98){rate=-Math.min(1.8,.22+(1-minRatio)*.8+b.population*.003);b.condition='Nedostatek '+(supply.water<=supply.food&&supply.water<=supply.energy?'vody':supply.food<=supply.energy?'jídla':'energie');}
    else if(b.population>b.housing){rate=-.35;b.condition='Málo prostoru';}
-   else if(stockFill>.22&&RES.every(r=>production[r]+.01>=demand[r])&&b.population<b.housing){
+   else if(stockFill>.22&&(RES.every(r=>production[r]+.01>=demand[r])||stockFill>.52)&&b.population<b.housing){
     rate=.13+b.population*.0065;b.condition=b.population?'Osada roste':'Přicházejí osadníci';
    }else b.condition=b.population?'Stabilní':'Opuštěná';
    // Fractional population progress makes settlement growth gradual.
@@ -240,7 +250,7 @@ function economy(w,dt=ECON){
    updateHouses(w,b,slots);
    b.status=b.condition;totalPop+=b.population;cities++;if(b.population>0)habitable++;
   }
-  allStats.push({id:group,settlements:villages.length,population:pop,production,demand});
+  allStats.push({id:group,owner,settlements:villages.length,population:pop,production,demand});
  }
  w.peakPopulation=Math.max(w.peakPopulation||0,totalPop);
  w.stats={population:totalPop,settlements:cities,habitable,buildings:w.buildings.length,peak:w.peakPopulation,resources:totals,groups:allStats,links:groups.edges,dayTime:w.dayTime};
@@ -248,8 +258,8 @@ function economy(w,dt=ECON){
 }
 function serialize(w){
  const stats=w.stats||{population:0,settlements:0,habitable:0,buildings:w.buildings.length,peak:w.peakPopulation,resources:Object.fromEntries(RES.map(r=>[r,{production:0,demand:0,stock:0}])),groups:[],links:[],dayTime:w.dayTime};
- return {size:SIZE,springs:w.springs.map(s=>({x:s.x,z:s.z})),stats:{...stats,dayTime:w.dayTime,resources:Object.fromEntries(RES.map(r=>[r,Object.fromEntries(Object.entries(stats.resources[r]).map(([k,v])=>[k,round(v,1)]))])),groups:stats.groups.map(g=>({id:g.id,settlements:g.settlements,population:g.population,production:Object.fromEntries(RES.map(r=>[r,round(g.production[r],1)])),demand:Object.fromEntries(RES.map(r=>[r,round(g.demand[r],1)]))}))},buildings:w.buildings.map(b=>{
- const base={id:b.id,type:b.type,x:b.x,z:b.z,name:b.name,health:Math.round(b.health),output:round(b.output,2),flow:round(b.flow,2),flowAngle:b.flowAngle,status:b.status,group:b.group,linked:b.linked,online:!!b.online,flood:round(b.flood||0,2),heat:round(b.heat||0,2)};
+ return {size:SIZE,springs:w.springs.map(s=>({x:s.x,z:s.z})),stats:{...stats,dayTime:w.dayTime,resources:Object.fromEntries(RES.map(r=>[r,Object.fromEntries(Object.entries(stats.resources[r]).map(([k,v])=>[k,round(v,1)]))])),groups:stats.groups.map(g=>({id:g.id,owner:g.owner??null,settlements:g.settlements,population:g.population,production:Object.fromEntries(RES.map(r=>[r,round(g.production[r],1)])),demand:Object.fromEntries(RES.map(r=>[r,round(g.demand[r],1)]))}))},buildings:w.buildings.map(b=>{
+ const base={id:b.id,type:b.type,owner:b.owner??null,x:b.x,z:b.z,name:b.name,health:Math.round(b.health),output:round(b.output,2),flow:round(b.flow,2),flowAngle:b.flowAngle,status:b.status,group:b.group,linked:b.linked,online:!!b.online,flood:round(b.flood||0,2),heat:round(b.heat||0,2)};
  if(b.type==='settlement')Object.assign(base,{population:b.population,housing:b.housing,stock:Object.fromEntries(RES.map(r=>[r,round(b.stock[r],1)])),capacity:Object.fromEntries(RES.map(r=>[r,round(b.capacity[r],1)])),balance:Object.fromEntries(RES.map(r=>[r,round(b.balance[r],2)])),supply:Object.fromEntries(RES.map(r=>[r,round(b.supply[r]*100,0)])),trend:round(b.trend,2),condition:b.condition,houses:b.houses});
  return base;
  })};

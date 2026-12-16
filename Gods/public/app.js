@@ -71,7 +71,7 @@ function groundColor(y,slope,rand,wet){let c;
  c=mix(c,rock,clamp((slope-.33)*1.15,0,.68));if(wet>.12&&y>0)c=mix(c,bed,.22);
  return c.map(v=>clamp(v*(.9+rand*.19),0,1));
 }
-let heights=null,water=null,state=null,playerId=null,connected=false,events=null;
+let heights=null,water=null,state=null,playerId=null,sessionAuth=null,kingdomId=null,connected=false,events=null;
 let lava=new Float32Array(N*N),scorch=new Uint8Array(N*N),hazardSignature='',dayDisplay=null;
 function updateHazard(cells){
  lava.fill(0);scorch.fill(0);
@@ -84,8 +84,8 @@ function climate(dt){
  const altitude=Math.sin((dayDisplay-.25)*Math.PI*2);
  const day=clamp((altitude+.13)/.60,0,1),twilight=clamp(1-Math.abs(altitude)/.35,0,1)*.84;
  const night=1-day;
- const light=mix(mix([.32,.42,.67],[1,1,1],day),[.97,.69,.49],twilight);
- const sky=mix(mix([.078,.115,.22],[.61,.78,.79],day),[.77,.48,.34],twilight*.72);
+ const light=mix(mix([.46,.56,.78],[1,1,1],day),[.97,.69,.49],twilight);
+ const sky=mix(mix([.13,.18,.29],[.61,.78,.79],day),[.77,.48,.34],twilight*.72);
  return {light,sky,night};
 }
 function heightAt(x,z,withWater=false){
@@ -177,12 +177,34 @@ const structures={
  wind:{name:'Větrná elektrárna',icon:'✣',r:1.15,desc:'Doplňkový zdroj energie. Na kopcích vyrábí více, i v noci.'},
  solar:{name:'Solární panely',icon:'▥',r:1.7,desc:'Doplňkový zdroj přes den; v noci nevyrábí a za deště slábne.'},
  fish:{name:'Rybářství',icon:'⌁',r:1.45,desc:'Na břehu do 4 m od hlubší vody. Produkuje jídlo bez zavlažování.'},
- hub:{name:'Zásobovací centrum',icon:'⬡',r:1.55,desc:'Prodlouží spojení sítě z 15 na 25 m a zvýší společnou zásobní kapacitu.'}
+ hub:{name:'Zásobovací centrum',icon:'⬡',r:1.55,desc:'Prodlouží spojení sítě z 15 na 25 m a zvýší společnou zásobní kapacitu.'},
+ warehouse:{name:'Velký sklad',icon:'▣',r:1.65,desc:'Přidá síti kapacitu 110 vody a 110 jídla.'},
+ greenhouse:{name:'Skleník',icon:'▧',r:1.9,desc:'Vyšší sklizeň za mírnou spotřebu vody.'},
+ battery:{name:'Akumulátor',icon:'▮',r:1.45,desc:'Uloží dalších 190 jednotek energie v síti.'},
+ monument:{name:'Monument',icon:'◭',r:1.7,desc:'Zvýší obnovu many o 0,75 za sekundu (nejvýše tři monumenty).'}
 };
+const COST={settlement:18,farm:10,pump:12,hydro:16,wind:12,solar:10,fish:10,hub:15,warehouse:20,greenhouse:26,battery:24,monument:42};
+const TIERS=[{level:1,threshold:0,name:'Osadníci',unlocks:[]},{level:2,threshold:20,name:'Obec',unlocks:['warehouse']},{level:3,threshold:40,name:'Město',unlocks:['greenhouse','battery']},{level:4,threshold:80,name:'Civilizace',unlocks:['monument']}];
+const REQUIRED={warehouse:2,greenhouse:3,battery:3,monument:4};
 const RES=['water','food','energy'],resNames={water:'Voda',food:'Jídlo',energy:'Energie'},resColors={water:rgb('74dce0'),food:rgb('b5db88'),energy:rgb('f0cd82')};
 let selected='raise',mode='terrain',radius=4,power=1,selectedBuild='settlement',selectedId=null,networkVisible=true,pingArmed=false,hover=null,mouse=[0,0],painting=false,rotating=false,flatTarget=0,keys=new Set(),lastCursor=0,lastPaint=0,lastFrame=0,lastRotate=[0,0],touches=new Map(),gesture=null;
 let structuresMap=new Map();
 function allBuildings(){return state?.civil?.buildings||[]}
+function kingdoms(){return state?.strategy?.kingdoms||[]}
+function kingdom(id){return kingdoms().find(k=>k.id===id)}
+function myKingdom(){return kingdom(kingdomId)}
+function mine(b){return b&&(b.owner===kingdomId||(kingdomId===null&&b.owner==null))}
+function ownerColor(b){return kingdom(b.owner)?.color||'#e3c48e'}
+function ownerName(b){return kingdom(b.owner)?.name||'Neobsazená civilizace'}
+function price(type){return type==='settlement'&&(myKingdom()?.settlements||0)>0?35:COST[type]||0}
+function restriction(type){
+ const k=myKingdom();if(!k)return '';
+ const need=REQUIRED[type]||1;if(k.level<need)return 'Odemkne se: '+TIERS[need-1].threshold+' obyvatel';
+ if(type==='settlement'&&k.settlements>0&&k.peak<k.settlements*20)return 'Další osada: '+k.settlements*20+' obyvatel';
+ if(k.buildings>=72)return 'Limit 72 staveb';
+ if(k.mana+0.001<price(type))return 'Nedostatek many';
+ return '';
+}
 function allSprings(){return state?.civil?.springs||[]}
 function buildingById(id){return structuresMap.get(id)}
 function selectedBuilding(){return buildingById(selectedId)}
@@ -197,13 +219,14 @@ function localSample(x,z,r){
 function localHeat(x,z,r){let heat=0;for(let Z=Math.max(0,Math.floor(z-r));Z<=Math.min(S,Math.ceil(z+r));Z++)for(let X=Math.max(0,Math.floor(x-r));X<=Math.min(S,Math.ceil(x+r));X++)if(Math.hypot(X-x,Z-z)<=r)heat=Math.max(heat,lava[I(X,Z)]);return heat;}
 function preview(p,type){
  if(!p||!structures[type])return {valid:false,text:'Vyber místo'};
+ const denied=restriction(type);if(denied)return {valid:false,text:denied};
  const r=structures[type].r,s=localSample(p.x,p.z,r);
  if(p.x<3||p.x>S-3||p.z<3||p.z>S-3)return {valid:false,text:'Okraj mapy'};
  if(allBuildings().some(b=>distance(p,b)<r+structures[b.type].r+.55||(type==='settlement'&&b.type==='settlement'&&distance(p,b)<12)||(b.houses||[]).some(h=>distance(p,h)<r+.75)))return {valid:false,text:'Zastavěné místo'};
  if(localHeat(p.x,p.z,r)>.035)return {valid:false,text:'Horká láva'};
  if(type!=='hydro'&&(s.height<.05||s.depth>.18||s.maxDepth>.45))return {valid:false,text:'Potřebuje suchou půdu'};
- if(type==='settlement'&&s.slope>1.8||type==='farm'&&s.slope>1.35||!['settlement','farm','hydro'].includes(type)&&s.slope>2.65)return {valid:false,text:'Zarovnej terén'};
- return {valid:true,text:'Klikni pro stavbu'};
+ if(type==='settlement'&&s.slope>1.8||['farm','greenhouse'].includes(type)&&s.slope>1.35||!['settlement','farm','greenhouse','hydro'].includes(type)&&s.slope>2.65)return {valid:false,text:'Zarovnej terén'};
+ return {valid:true,text:'Postavit za '+price(type)+' many'};
 }
 function nearestBuilding(p){let best=null,min=Infinity;for(const b of allBuildings()){
  const d=distance(p,b),house=(b.houses||[]).some(h=>distance(p,h)<1.1);if((d<structures[b.type].r+1||house)&&d<min){best=b;min=d;}
@@ -241,12 +264,12 @@ function patch(arr,x,z,sx,sz,c,yOffset=.07){
 }
 function model(arr,b){
  const x=b.x,z=b.z,y=heightAt(x,z),alive=b.health>12;
- const roof=alive?rgb('b68a5e'):rgb('746b60'),stone=rgb('a9ad96'),dark=rgb('40554b'),wood=rgb('9a7045');
+ const faction=rgb(ownerColor(b).slice(1)),roof=alive?mix(rgb('b68a5e'),faction,.65):rgb('746b60'),stone=rgb('a9ad96'),dark=rgb('40554b'),wood=rgb('9a7045');
  switch(b.type){
  case 'settlement':
-  block(arr,x,y,z,1.9,.26,1.9,stone);cottage(arr,x,y+.23,z,1.55,rgb('b58b65'));
+  block(arr,x,y,z,1.9,.26,1.9,stone);cottage(arr,x,y+.23,z,1.55,roof);
   block(arr,x+.6,y+1.6,z,.13,1.15,.13,wood);
-  triangle(arr,[x+.6,y+2.7,z],[x+1.45,y+2.47,z],[x+.6,y+2.2,z],rgb('e8c67a'),false);
+  triangle(arr,[x+.6,y+2.7,z],[x+1.45,y+2.47,z],[x+.6,y+2.2,z],faction,false);
   for(const h of b.houses||[]){const hc=mix(roof,rgb('6d8070'),hash(h.x,b.id)*.5);cottage(arr,h.x,heightAt(h.x,h.z),h.z,.84,hc);}break;
  case 'farm':
   patch(arr,x,z,4.0,4.0,rgb('8b6a48'));
@@ -281,6 +304,27 @@ function model(arr,b){
   block(arr,x,y,z,2.3,.24,2.3,stone);block(arr,x,y+.24,z,2,1.08,1.8,rgb('bca77d'));
   block(arr,x,y+1.32,z,2.22,.16,2.02,rgb('6c8073'));block(arr,x,y+.26,z+.92,.65,.82,.055,wood);
   for(const dx of [-.9,.9])block(arr,x+dx,y+.03,z+1.15,.46,.38,.43,wood);break;
+ case 'warehouse':
+  block(arr,x,y,z,2.7,.25,2.3,stone);block(arr,x,y+.25,z,2.4,1.35,2.05,rgb('d8bc8d'));block(arr,x,y+1.6,z,2.65,.18,2.25,roof);
+  for(const dx of [-.82,0,.82])block(arr,x+dx,y+.28,z+1.04,.55,.85,.08,wood);
+  for(const dx of [-.95,.95])block(arr,x+dx,y+.03,z+1.36,.62,.48,.48,rgb('ab8758'));break;
+ case 'greenhouse':
+  patch(arr,x,z,3.3,3.3,rgb('668361'));block(arr,x,y+.1,z,3.0,.22,2.9,stone);
+  {const gl=rgb('9ccfba'),a=[x-1.42,y+.32,z-1.38],b=[x+1.42,y+.32,z-1.38],c=[x+1.42,y+.32,z+1.38],d=[x-1.42,y+.32,z+1.38];
+   quad(arr,a,b,[b[0],y+1.3,b[2]],[a[0],y+1.3,a[2]],gl,false);quad(arr,d,c,[c[0],y+1.3,c[2]],[d[0],y+1.3,d[2]],gl,false);
+   const v1=[x,y+1.94,z-1.38],v2=[x,y+1.94,z+1.38],l1=[x-1.42,y+1.3,z-1.38],l2=[x-1.42,y+1.3,z+1.38],r1=[x+1.42,y+1.3,z-1.38],r2=[x+1.42,y+1.3,z+1.38];quad(arr,l1,v1,v2,l2,gl);quad(arr,v1,r1,r2,v2,mix(gl,rgb('d9eee1'),.32));triangle(arr,l1,r1,v1,gl);triangle(arr,l2,r2,v2,gl);
+   for(const dx of [-1.4,0,1.4])block(arr,x+dx,y+.36,z+1.39,.06,1.03,.07,dark);
+   for(const dz of [-1.36,0,1.36]){block(arr,x-1.4,y+.32,z+dz,.09,.98,.08,dark);block(arr,x+1.4,y+.32,z+dz,.09,.98,.08,dark);}
+  }break;
+ case 'battery':
+  block(arr,x,y,z,2.2,.22,2.05,stone);for(const dx of [-.62,.62]){block(arr,x+dx,y+.22,z,1.05,1.08,1.54,rgb('567c7d'));block(arr,x+dx,y+1.3,z,.9,.13,1.35,dark);block(arr,x+dx,y+.6,z+.78,.65,.14,.035,rgb('edda78'));}break;
+ case 'monument':
+  block(arr,x,y,z,2.65,.2,2.65,stone);block(arr,x,y+.2,z,1.95,.28,1.95,rgb('c8b58c'));block(arr,x,y+.48,z,.85,1.55,.85,faction);cone(arr,x,y+2.03,z,.82,1.30,rgb('f2d89e'),Math.PI/4,4);break;
+ }
+ if(b.type!=='settlement'){
+  // Small owner-colored pennant at every facility.
+  const X=x+structures[b.type].r*.68,Z=z+structures[b.type].r*.36,Y=heightAt(X,Z);
+  block(arr,X,Y,Z,.085,1.12,.085,wood);triangle(arr,[X,Y+1.1,Z],[X+.62,Y+.91,Z],[X,Y+.68,Z],faction,false);
  }
 }
 function buildingMesh(){
@@ -312,7 +356,7 @@ function animateProps(now){
    const count=Math.min(8,Math.ceil(p.population/4));
    for(let j=0;j<count;j++){
     const a=now*.00035*(j%2?1:-1)+j*Math.PI*2/count,r=2.15+.22*Math.sin(a*2+j),X=x+r*Math.cos(a),Z=z+r*Math.sin(a);if(depthAt(X,Z)>.24)continue;
-    const H=heightAt(X,Z);block(people,X,H+.04,Z,.12,.19,.12,rgb('584d44'));block(people,X,H+.20,Z,.23,.29,.19,mix(rgb('e5c785'),rgb('4d7464'),j%3*.25));block(people,X,H+.46,Z,.18,.17,.18,rgb('eccba6'));
+    const H=heightAt(X,Z);block(people,X,H+.04,Z,.12,.19,.12,rgb('584d44'));block(people,X,H+.20,Z,.23,.29,.19,mix(rgb(ownerColor(p).slice(1)),rgb('4d7464'),j%3*.20));block(people,X,H+.46,Z,.18,.17,.18,rgb('eccba6'));
    }
   }
  }
@@ -326,37 +370,41 @@ function refreshTools(){
  document.querySelectorAll('.tool').forEach(el=>{
   const active=mode==='terrain'?el.dataset.tool===selected:el.dataset.build===selectedBuild;
   el.classList.toggle('selected',active);el.setAttribute('aria-pressed',active);
+  if(el.dataset.build&&structures[el.dataset.build]){const type=el.dataset.build,blocked=restriction(type);el.classList.toggle('locked',!!blocked);el.setAttribute('aria-disabled',blocked?'true':'false');el.title=blocked||structures[type].desc;const info=el.querySelector('.toolPrice');if(info)info.textContent=blocked&&blocked!=='Nedostatek many'?'🔒 '+(REQUIRED[type]?TIERS[REQUIRED[type]-1].threshold+' ob.':(myKingdom()?.settlements||0)*20+' ob.'):'◈ '+price(type);}
  });
  $('toolInfo').textContent=mode==='terrain'?terrainTools.find(t=>t[0]===selected)[2]:structures[selectedBuild]?.desc||(selectedBuild==='inspect'?'Klikni na stavbu pro její stav a zásoby.':'Klikni na stavbu, kterou chceš odstranit.');
 }
 function chooseTerrain(name){selected=name;showMode('terrain')}
-function chooseBuild(name){selectedBuild=name;showMode('build')}
+function chooseBuild(name){selectedBuild=name;showMode('build');const e=structures[name]?restriction(name):'';if(e)toast(e)}
 for(const [i,t] of terrainTools.entries()){const b=document.createElement('button');b.className='tool';b.dataset.tool=t[0];b.title=t[2];b.innerHTML='<em>'+(i+1)+'</em><span class="toolIcon">'+t[3]+'</span><small>'+t[1]+'</small>';b.onclick=()=>chooseTerrain(t[0]);$('toolList').append(b)}
-for(const [key,t] of Object.entries(structures)){const b=document.createElement('button');b.className='tool';b.dataset.build=key;b.title=t.desc;b.innerHTML='<span class="toolIcon">'+t.icon+'</span><small>'+t.name+'</small>';b.onclick=()=>chooseBuild(key);$('buildList').append(b)}
+for(const [key,t] of Object.entries(structures)){const b=document.createElement('button');b.className='tool';b.dataset.build=key;b.title=t.desc;b.innerHTML='<span class="toolIcon">'+t.icon+'</span><small>'+t.name+'</small><span class="toolPrice">◈ '+COST[key]+'</span>';b.onclick=()=>chooseBuild(key);$('buildList').append(b)}
 $('inspectBtn').onclick=()=>chooseBuild('inspect');$('demolishBtn').onclick=()=>chooseBuild('demolish');$('terrainTab').onclick=()=>showMode('terrain');$('buildTab').onclick=()=>showMode('build');
 showMode('terrain');
 $('radius').oninput=e=>{radius=+e.target.value;$('radiusVal').textContent=radius.toLocaleString('cs-CZ')+' m';};
 $('power').oninput=e=>{power=+e.target.value;$('powerVal').textContent=Math.round(power*100)+' %';};
 const safeStore={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 let room=(new URLSearchParams(location.search).get('room')||'ISLAND').toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0,18)||'ISLAND';
-let name=safeStore.get('terraformName')||'Stvořitel '+Math.floor(10+Math.random()*90);
+const pageParams=new URLSearchParams(location.search),profile=(pageParams.get('profile')||'default').replace(/[^a-zA-Z0-9-]/g,'').slice(0,40)||'default',nameKey=profile==='default'?'terraformName':'terraformName:'+profile,tokenKey='terraformToken:'+profile;
+function makeToken(){const bytes=new Uint8Array(24);if(globalThis.crypto?.getRandomValues)globalThis.crypto.getRandomValues(bytes);else for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256);return Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');}
+let token=safeStore.get(tokenKey);if(!/^[a-f0-9]{32,64}$/i.test(token||'')){token=makeToken();safeStore.set(tokenKey,token);}
+let name=safeStore.get(nameKey)||'Stvořitel '+Math.floor(10+Math.random()*90);safeStore.set(nameKey,name);
 function write(action,report=false){
  if(!connected||!playerId){if(report)toast('Nejsi připojen k serveru.');return Promise.resolve(null);}
- return fetch('/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...action,room,id:playerId})}).then(async res=>{let result;try{result=await res.json()}catch{result={ok:false,error:'Chyba spojení'}}if(report&&!result.ok)toast(result.error||'Akce se nezdařila.');return result;}).catch(()=>{if(report)toast('Chyba připojení.');return null;});
+ return fetch('/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...action,room,id:playerId,auth:sessionAuth})}).then(async res=>{let result;try{result=await res.json()}catch{result={ok:false,error:'Chyba spojení'}}if(report&&!result.ok)toast(result.error||'Akce se nezdařila.');return result;}).catch(()=>{if(report)toast('Chyba připojení.');return null;});
 }
 function unpack(v){const s=atob(v),a=new Float32Array(s.length/2);for(let i=0;i<a.length;i++){let x=s.charCodeAt(i*2)|(s.charCodeAt(i*2+1)<<8);if(x&32768)x-=65536;a[i]=x/100;}return a}
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').classList.remove('show'),3500)}
 let structureSignature='';
 function connect(){
- if(events)events.close();connected=false;playerId=null;$('status').textContent='Připojuji…';$('roomName').textContent=room;$('dot').classList.remove('online');
- events=new EventSource('/events?room='+encodeURIComponent(room)+'&name='+encodeURIComponent(name));
- events.addEventListener('hello',e=>{const d=JSON.parse(e.data);playerId=d.id;room=d.room;connected=true;$('roomName').textContent=room;$('status').textContent='Online';$('dot').classList.add('online');});
+ if(events)events.close();connected=false;playerId=null;sessionAuth=null;$('status').textContent='Připojuji…';$('roomName').textContent=room;$('dot').classList.remove('online');
+ events=new EventSource('/events?room='+encodeURIComponent(room)+'&name='+encodeURIComponent(name)+'&token='+encodeURIComponent(token));
+ events.addEventListener('hello',e=>{const d=JSON.parse(e.data);playerId=d.id;sessionAuth=d.auth;kingdomId=d.kingdomId??null;if(d.token){token=d.token;safeStore.set(tokenKey,token);}room=d.room;connected=true;$('roomName').textContent=room;$('status').textContent='Online';$('dot').classList.add('online');});
  events.addEventListener('state',e=>{
   const next=JSON.parse(e.data);if(next.n!==N)return;
   if(state&&next.seed!==state.seed){selectedId=null;dayDisplay=null;lastDisasterKey='';}
   const hazardCells=next.weather?.cells||[],hazardSig=JSON.stringify(hazardCells),hazardChanged=hazardSig!==hazardSignature;
   if(hazardChanged){updateHazard(hazardCells);hazardSignature=hazardSig;}
-  const meshSig=JSON.stringify(next.civil.buildings.map(b=>[b.id,b.x,b.z,b.houses,b.type]));
+  const meshSig=JSON.stringify(next.civil.buildings.map(b=>[b.id,b.x,b.z,b.houses,b.type,b.owner]));
   const changed=hazardChanged||!state||next.h!==state.h||next.w!==state.w||meshSig!==structureSignature;
   const modelChanged=changed||!state||next.civil.buildings.some((b,i)=>Math.abs(b.output-(state.civil.buildings[i]?.output||0))>.12||b.health!==state.civil.buildings[i]?.health||b.flowAngle!==state.civil.buildings[i]?.flowAngle);
   state=next;structuresMap=new Map(allBuildings().map(b=>[b.id,b]));structureSignature=meshSig;
@@ -369,7 +417,8 @@ function connect(){
 }
 function fmt(v,d=1){return Number(v||0).toLocaleString('cs-CZ',{minimumFractionDigits:d,maximumFractionDigits:d})}
 function signed(v,d=1){return (v>0?'+':'')+fmt(v,d)}
-const townEls=new Map();
+const townEls=new Map();let showAllTowns=false;
+$('townFilter').onclick=()=>{showAllTowns=!showAllTowns;if(state)updatePanel()};
 function makeTown(b){
  const btn=document.createElement('button');btn.className='town';const title=document.createElement('div');title.className='townTitle';const label=document.createElement('span'),count=document.createElement('b');title.append(label,count);btn.append(title);
  const status=document.createElement('div');status.className='townStatus';btn.append(status);
@@ -399,26 +448,32 @@ $('disasterFocus').onclick=()=>{
  if(e.type==='tsunami'){const d=clamp(e.front||8,8,45);const pts=[[48,d],[S-d,48],[48,S-d],[d,48]];Object.assign(cam,{x:pts[e.side][0],z:pts[e.side][1],dist:90});}
 };
 function updatePanel(){
- const st=state.civil.stats;
- $('population').textContent=st.population;$('popTrend').textContent=st.settlements+' osad · '+st.buildings+' staveb';$('popTrend').title=$('popTrend').textContent;$('civilTitle').textContent=st.population>=250?'Civilizace':st.population>=100?'Rozvinutý ostrov':st.population>=25?'Rostoucí ostrov':st.population?'První osídlení':'Neobydlený ostrov';$('civilSub').textContent=st.population?'Rekord '+st.peak+' obyvatel · '+st.habitable+' živých osad':'Založte první osadu';
+ const world=state.civil.stats,k=myKingdom(),st=k||world;
+ $('population').textContent=st.population;$('popTrend').textContent=st.settlements+' osad · '+st.buildings+' staveb';$('popTrend').title=$('popTrend').textContent;
+ $('civilTitle').textContent=k?k.name:'Neobydlený ostrov';$('civilTitle').style.color=k?k.color:'';$('civilSub').textContent=k?k.title+' · rekord '+k.peak+' ob.':'Založte první osadu';
  for(const r of RES){
   const a=st.resources[r],net=a.production-a.demand,el=$(r+'Net');el.textContent=signed(net);el.classList.toggle('positive',net>.05);el.classList.toggle('negative',net<-.05);el.title='Bilance výroby a spotřeby za sekundu';$(r+'Stock').textContent=fmt(a.production)+' / '+fmt(a.demand)+' za s';$(r+'Stock').title='Výroba '+fmt(a.production)+' / spotřeba '+fmt(a.demand)+' za sekundu';
  }
- const targets=[25,50,100,150,250,400,750,1000],target=targets.find(t=>t>st.population)||Math.ceil((st.population+1)/250)*250;
- $('milestoneText').textContent='Další milník: '+target+' obyvatel';$('milestoneFill').style.width=clamp(st.population/target*100,0,100)+'%';
- const hour=Math.floor(st.dayTime*24),minute=Math.floor(st.dayTime*24*60)%60;$('dayTime').textContent=(hour>=6&&hour<18?'☀ ':'☾ ')+String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0');
+ $('manaText').textContent=k?'Mana '+Math.floor(k.mana)+' / '+k.manaCap:'Mana —';$('manaText').title=k?'Obnova '+k.regen+' many za s':'';$('manaFill').style.width=(k?clamp(k.mana/k.manaCap*100,0,100):0)+'%';
+ $('milestoneText').textContent=k?(k.next?'Vývoj '+k.peak+' / '+k.next:'Vývoj dokončen'):'Vývoj 0 / 20';$('milestoneFill').style.width=(k?clamp(k.next?k.peak/k.next*100:100,0,100):0)+'%';
+ const hour=Math.floor(world.dayTime*24),minute=Math.floor(world.dayTime*24*60)%60;$('dayTime').textContent=(hour>=6&&hour<18?'☀ ':'☾ ')+String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0');
+ const goal=[150,300,500,750,1000].find(v=>v>world.population)||Math.ceil((world.population+1)/250)*250;$('teamGoalText').textContent='Ostrov · '+world.population+' / '+goal+' obyvatel';$('teamGoalFill').style.width=clamp(world.population/goal*100,0,100)+'%';
+ $('reset').hidden=!!state.strategy?.host&&state.strategy.host!==kingdomId;
+ refreshTools();
  const enabled=state.weather?.enabled!==false,setting=$('disastersToggle');setting.disabled=false;setting.classList.toggle('active',enabled);setting.setAttribute('aria-checked',enabled?'true':'false');$('disastersState').textContent=enabled?'Zapnuto':'Vypnuto';document.body.classList.toggle('rainy',!!state.weather?.raining);document.body.classList.toggle('drought',!!state.weather?.drought);
  updateDisasterNotice();
- $('count').textContent=state.players.length;const list=$('players');list.replaceChildren();for(const p of state.players){const div=document.createElement('div');div.className='player';const d=document.createElement('i');d.style.background=p.color;const label=document.createElement('span');label.textContent=p.name;div.append(d,label);if(p.id===playerId){const you=document.createElement('small');you.textContent='ty';div.append(you)}list.append(div);}
- const settlements=allBuildings().filter(b=>b.type==='settlement');$('townCount').textContent=settlements.length;$('emptyTowns').hidden=settlements.length>0;
+ $('count').textContent=new Set(state.players.map(p=>p.kingdomId||p.id)).size+' online';const list=$('players');list.replaceChildren();
+ for(const p of [...kingdoms()].sort((a,b)=>b.population-a.population)){const div=document.createElement('div');div.className='player civRank';const d=document.createElement('i');d.style.background=p.color;const label=document.createElement('span');label.textContent=p.name+(p.id===kingdomId?' (ty)':'');const result=document.createElement('small');result.textContent=p.population+' ob. · '+p.title;div.append(d,label,result);list.append(div);}
+ const settlements=allBuildings().filter(b=>b.type==='settlement'&&(showAllTowns||mine(b)));$('townCount').textContent=settlements.length;$('emptyTowns').hidden=settlements.length>0;
+ $('townListTitle').textContent=showAllTowns?'Všechny osady':'Moje osady';$('townFilter').textContent=showAllTowns?'Moje':'Všechny';
  // Keep cards stable while server updates their reserves.
- for(const [id,e] of townEls){if(!buildingById(id)){e.btn.remove();townEls.delete(id)}}
+ for(const [id,e] of townEls){if(!settlements.some(b=>b.id===id)){e.btn.remove();townEls.delete(id)}}
  for(const b of settlements){
   let e=townEls.get(b.id);if(!e){e=makeTown(b);townEls.set(b.id,e)}
-  e.btn.classList.toggle('selected',selectedId===b.id);e.label.textContent=b.name;e.count.textContent=b.population+' 👤';e.status.textContent=b.condition;
+  e.btn.classList.toggle('selected',selectedId===b.id);e.label.textContent=b.name;e.label.style.color=ownerColor(b);e.count.textContent=b.population+' 👤';e.status.textContent=(mine(b)?'':ownerName(b)+' · ')+b.condition;
   for(const r of RES)e.fills[r].style.width=clamp(b.stock[r]/Math.max(1,b.capacity[r])*100,0,100)+'%';
  }
- updateDetail();minimap();
+ updateDetail();minimap();updateTrade();if($('developmentDialog').open)updateDevelopment();
 }
 function addDetail(parent,label,value,fill=null,kind=''){
  const row=document.createElement('div');row.className='detailRow';const labels=document.createElement('div');labels.className='detailLabel';const l=document.createElement('span'),v=document.createElement('b');l.textContent=label;v.textContent=value;labels.append(l,v);row.append(labels);
@@ -426,7 +481,7 @@ function addDetail(parent,label,value,fill=null,kind=''){
 }
 function updateDetail(){
  const b=selectedBuilding();$('inspector').hidden=!b;if(!b)return;
- $('detailName').textContent=b.name;$('detailStatus').textContent=b.status+(b.linked?' · Síť '+b.group:' · Bez osady');$('renameDetail').hidden=b.type!=='settlement';
+ $('detailName').textContent=b.name;$('detailStatus').textContent=ownerName(b)+' · '+b.status+(b.linked?' · Síť '+b.group:' · Bez osady');$('renameDetail').hidden=b.type!=='settlement'||!mine(b);$('removeDetail').hidden=!mine(b);$('tradeDetail').hidden=mine(b)||b.type!=='settlement';
  const rows=$('detailRows');rows.replaceChildren();
  addDetail(rows,'Stav',b.health+'%',b.health,'food');
  if(b.type==='settlement'){
@@ -435,9 +490,9 @@ function updateDetail(){
  }else{
   if(b.type==='hydro')addDetail(rows,'Průtok',fmt(b.flow,2)+' m³/s');
   if(['hydro','wind','solar'].includes(b.type))addDetail(rows,'Energie',fmt(b.output,2)+'/s');
-  if(['farm','fish'].includes(b.type))addDetail(rows,'Jídlo',fmt(b.output,2)+'/s');
+  if(['farm','greenhouse','fish'].includes(b.type))addDetail(rows,'Jídlo',fmt(b.output,2)+'/s');
   if(b.type==='pump')addDetail(rows,'Voda',fmt(b.output,2)+'/s');
-  if(b.type==='hub')addDetail(rows,'Dosah rozvodů','25 m');
+  if(b.type==='hub')addDetail(rows,'Dosah rozvodů','25 m');if(b.type==='warehouse')addDetail(rows,'Kapacita vody a jídla','+110 / zdroj');if(b.type==='battery')addDetail(rows,'Kapacita energie','+190');if(b.type==='monument')addDetail(rows,'Obnova many','+0,75/s');
  }
  const group=state.civil.stats.groups.find(g=>g.id===b.group);
  if(group){addDetail(rows,'Sousední osady v síti',String(group.settlements));for(const r of RES)addDetail(rows,'Bilance sítě · '+resNames[r],signed(group.production[r]-group.demand[r])+'/s');}
@@ -445,18 +500,19 @@ function updateDetail(){
 function selectBuilding(id){selectedId=id;updateDetail();for(const [i,e] of townEls)e.btn.classList.toggle('selected',i===id)}
 function focus(id){const b=buildingById(id);if(b)Object.assign(cam,{x:b.x,z:b.z,dist:46});}
 $('closeDetail').onclick=()=>selectBuilding(null);$('focusDetail').onclick=()=>focus(selectedId);
-$('renameDetail').onclick=()=>{const b=selectedBuilding();if(!b)return;$('townName').value=b.name;$('renameDialog').showModal()};
+$('renameDetail').onclick=()=>{const b=selectedBuilding();if(!b||!mine(b))return;$('townName').value=b.name;$('renameDialog').showModal()};
 $('renameSave').onclick=async()=>{if(selectedId&&$('townName').value.trim()){const r=await write({type:'rename',buildingId:selectedId,name:$('townName').value},true);if(r?.ok)$('renameDialog').close();}};
-async function removeBuilding(b){if(!b)return;if(b.type==='settlement'&&!confirm('Zbourat osadu '+b.name+' i její domy?'))return;const r=await write({type:'demolish',buildingId:b.id},true);if(r?.ok){if(selectedId===b.id)selectBuilding(null);toast('Stavba odstraněna.');}}
+async function removeBuilding(b){if(!b)return;if(!mine(b)){toast('Cizí stavby nemůžeš zbourat.');return;}if(b.type==='settlement'&&!confirm('Zbourat osadu '+b.name+' i její domy?'))return;const r=await write({type:'demolish',buildingId:b.id},true);if(r?.ok){if(selectedId===b.id)selectBuilding(null);toast('Stavba odstraněna.');}}
 $('removeDetail').onclick=()=>removeBuilding(selectedBuilding());
+$('tradeDetail').onclick=()=>{const b=selectedBuilding();if(b)openTrade(b.id)};
 const map=$('map'),ctx=map.getContext('2d'),mapGrid=document.createElement('canvas');mapGrid.width=mapGrid.height=N;const mctx=mapGrid.getContext('2d');
 function minimap(){
  const size=192,data=mctx.createImageData(N,N);
  for(let i=0;i<heights.length;i++){let c=lava[i]>.01?rgb('fa752c'):water[i]>.025?mix(rgb('73c7bc'),rgb('20667f'),clamp(water[i]/3,0,1)):mix(groundColor(heights[i],0,.5,0),rgb('544038'),scorch[i]/255);for(let k=0;k<3;k++)data.data[i*4+k]=c[k]*255;data.data[i*4+3]=255;}
  mctx.putImageData(data,0,0);ctx.clearRect(0,0,size,size);ctx.imageSmoothingEnabled=false;ctx.drawImage(mapGrid,0,0,size,size);
  const p=(x,z)=>[x/S*size,z/S*size];
- if(networkVisible){ctx.lineWidth=1;ctx.strokeStyle='#e2d29a88';for(const [a,b] of state.civil.stats.links){const A=buildingById(a),B=buildingById(b);if(!A||!B)continue;ctx.beginPath();ctx.moveTo(...p(A.x,A.z));ctx.lineTo(...p(B.x,B.z));ctx.stroke();}}
- for(const b of allBuildings()){const [x,z]=p(b.x,b.z),r=b.type==='settlement'?3.5:2.1;ctx.fillStyle=b.type==='settlement'?'#f0d7a4':['pump','hydro'].includes(b.type)?'#73d8df':['farm','fish'].includes(b.type)?'#b4dc94':'#e9bf73';ctx.fillRect(x-r,z-r,r*2,r*2);if(b.id===selectedId){ctx.strokeStyle='#fff9dc';ctx.strokeRect(x-r-1,z-r-1,r*2+2,r*2+2);}}
+ if(networkVisible){ctx.lineWidth=1;ctx.strokeStyle='#e2d29a88';for(const [a,b] of state.civil.stats.links){const A=buildingById(a),B=buildingById(b);if(!A||!B)continue;ctx.strokeStyle=ownerColor(A);ctx.beginPath();ctx.moveTo(...p(A.x,A.z));ctx.lineTo(...p(B.x,B.z));ctx.stroke();}}
+ for(const b of allBuildings()){const [x,z]=p(b.x,b.z),r=b.type==='settlement'?3.5:2.1;ctx.fillStyle=ownerColor(b);ctx.fillRect(x-r,z-r,r*2,r*2);if(b.id===selectedId){ctx.strokeStyle='#fff9dc';ctx.strokeRect(x-r-1,z-r-1,r*2+2,r*2+2);}}
  for(const s of allSprings()){const [x,z]=p(s.x,s.z);ctx.fillStyle='#82efdd';ctx.fillRect(x-1,z-1,2,2)}
  for(const player of state.players){if(player.x===null||player.z===null)continue;ctx.fillStyle=player.color;ctx.beginPath();ctx.arc(...p(player.x,player.z),3.2,0,Math.PI*2);ctx.fill();}
  for(const ping of state.pings||[]){ctx.strokeStyle=ping.color;ctx.lineWidth=2;ctx.beginPath();ctx.arc(...p(ping.x,ping.z),6,0,Math.PI*2);ctx.stroke();}
@@ -472,14 +528,76 @@ $('cameraBtn').onclick=()=>Object.assign(cam,{x:S/2,z:S/2,dist:138,yaw:.71,pitch
 $('networkBtn').onclick=()=>{networkVisible=!networkVisible;$('networkBtn').classList.toggle('active',networkVisible);if(state)minimap()};
 $('roomBtn').onclick=()=>{$('roomIn').value=room;$('nameIn').value=name;$('roomDialog').showModal()};
 $('helpBtn').onclick=()=>$('helpDialog').showModal();
-$('saveName').onclick=()=>{name=$('nameIn').value.trim().slice(0,22)||'Stvořitel';safeStore.set('terraformName',name);write({type:'name',name});toast('Jméno uloženo')};
-function joinRoom(key){room=key.toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0,18)||'ISLAND';name=$('nameIn').value.trim().slice(0,22)||name;safeStore.set('terraformName',name);const u=new URL(location.href);u.searchParams.set('room',room);history.replaceState(null,'',u);$('roomDialog').close();state=null;$('disastersToggle').disabled=true;dayDisplay=null;lastDisasterKey='';hover=null;selectedId=null;structureSignature='';for(const [,e] of townEls)e.btn.remove();townEls.clear();connect();toast('Místnost '+room)}
+$('saveName').onclick=()=>{name=$('nameIn').value.trim().slice(0,22)||'Stvořitel';safeStore.set(nameKey,name);write({type:'name',name});toast('Jméno uloženo')};
+function joinRoom(key){room=key.toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0,18)||'ISLAND';name=$('nameIn').value.trim().slice(0,22)||name;safeStore.set(nameKey,name);const u=new URL(location.href);u.searchParams.set('room',room);history.replaceState(null,'',u);$('roomDialog').close();state=null;showAllTowns=false;kingdomId=null;$('disastersToggle').disabled=true;dayDisplay=null;lastDisasterKey='';hover=null;selectedId=null;structureSignature='';for(const [,e] of townEls)e.btn.remove();townEls.clear();connect();toast('Místnost '+room)}
 $('join').onclick=()=>joinRoom($('roomIn').value);$('newRoom').onclick=()=>joinRoom('WORLD-'+Math.random().toString(36).slice(2,8).toUpperCase());
-$('invite').onclick=async()=>{const u=new URL(location.href);u.searchParams.set('room',room);try{await navigator.clipboard.writeText(u.href);toast('Pozvánka zkopírována')}catch{prompt('Zkopíruj tento odkaz:',u.href)}};
+$('newCivil').onclick=()=>{const u=new URL(location.href);u.searchParams.set('room',room);u.searchParams.set('profile',makeToken().slice(0,12));window.open(u.href,'_blank','noopener')};
+$('invite').onclick=async()=>{const u=new URL(location.href);u.searchParams.set('room',room);u.searchParams.delete('profile');try{await navigator.clipboard.writeText(u.href);toast('Pozvánka zkopírována')}catch{prompt('Zkopíruj tento odkaz:',u.href)}};
+// Progress and trade dialogs are kept separate from the compact play HUD.
+function updateDevelopment(){
+ const k=myKingdom();$('developmentSummary').textContent=k?k.title+' · rekord '+k.peak+' obyvatel · mana '+Math.floor(k.mana)+'/'+k.manaCap+' · obnova '+k.regen+'/s':'Nejdřív se připoj do světa.';
+ const root=$('levelList');root.replaceChildren();
+ for(const t of TIERS){
+  const item=document.createElement('div');item.className='levelCard '+(k&&k.level>=t.level?'unlocked':'lockedLevel');
+  const top=document.createElement('div');top.className='levelTop';const title=document.createElement('b'),label=document.createElement('span');title.textContent=t.name;label.textContent=k&&k.level>=t.level?'Odemčeno':t.threshold+' obyvatel';top.append(title,label);
+  const desc=document.createElement('p');desc.textContent=t.level===1?'Základní stavby, tvarování krajiny, obchod.':t.unlocks.map(key=>structures[key].name).join(' · ');
+  item.append(top,desc);root.append(item);
+ }
+}
+$('developmentBtn').onclick=()=>{updateDevelopment();$('developmentDialog').showModal()};
+let tradeSelectionSignature='',tradeListSignature='';
+function tradeForm(){
+ const source=buildingById(Number($('tradeSource').value)),target=buildingById(Number($('tradeTarget').value));
+ const give=$('tradeGive').value||'water',want=$('tradeWant').value||'energy';
+ const amount=Number($('tradeAmount').value),request=Number($('tradeRequest').value);
+ const a=source?.stock?.[give]||0,b=target?.stock?.[want]||0;
+ $('tradeBalance').textContent=source&&target?'Máš '+fmt(a,0)+' '+resNames[give].toLowerCase()+' · druhá osada má '+fmt(b,0)+' '+resNames[want].toLowerCase():'Potřebuješ vlastní osadu a alespoň jednu cizí osadu.';
+ $('offerSend').disabled=!connected||!source||!target||!Number.isInteger(amount)||amount<1||amount>500||!Number.isInteger(request)||request<0||request>500||amount>a||(request>0&&give===want);
+}
+function optionsFor(el,bs){
+ const previous=el.value;
+ el.replaceChildren();
+ if(!bs.length){const opt=document.createElement('option');opt.value='';opt.textContent='Není k dispozici';el.append(opt);el.value='';return;}
+ for(const b of bs){const opt=document.createElement('option');opt.value=String(b.id);opt.textContent=b.name+(mine(b)?'':' · '+ownerName(b));el.append(opt);}
+ el.value=bs.some(b=>String(b.id)===previous)?previous:String(bs[0].id);
+}
+function updateTrade(force=false){
+ const trades=(state?.strategy?.trades||[]).filter(t=>t.from===kingdomId||t.to===kingdomId),incoming=trades.filter(t=>t.to===kingdomId).length;
+ $('tradeCount').hidden=!incoming;$('tradeCount').textContent=incoming;
+ if(!force&&!$('tradeDialog').open)return;
+ const towns=allBuildings().filter(b=>b.type==='settlement'),sig=JSON.stringify(towns.map(b=>[b.id,b.owner,b.name,ownerName(b)]));
+ if(force||sig!==tradeSelectionSignature){tradeSelectionSignature=sig;optionsFor($('tradeSource'),towns.filter(mine));optionsFor($('tradeTarget'),towns.filter(b=>!mine(b)&&b.owner));}
+ tradeForm();
+ const listSig=JSON.stringify(trades.map(t=>[t.id,t.remaining,t.from,t.to]));
+ if(force||listSig!==tradeListSignature){
+  tradeListSignature=listSig;const root=$('tradeOffers');root.replaceChildren();$('tradeEmpty').hidden=trades.length>0;
+  for(const t of trades){
+   const incoming=t.to===kingdomId,card=document.createElement('div');card.className='tradeCard '+(incoming?'incoming':'outgoing');
+   const title=document.createElement('b'),body=document.createElement('p'),row=document.createElement('div');row.className='tradeActions';
+   const sender=buildingById(t.source),recipient=buildingById(t.target);
+   title.textContent=(incoming?'Příchozí · ':'Odeslaná · ')+(kingdom(incoming?t.from:t.to)?.name||'Civilizace');
+   const offered=t.amount+' '+resNames[t.give].toLowerCase(),wanted=t.request?t.request+' '+resNames[t.want].toLowerCase():'dar';
+   body.textContent=(sender?.name||'Osada')+' → '+(recipient?.name||'Osada')+': '+offered+' za '+wanted+' · '+t.remaining+' s';
+   if(incoming){const accept=document.createElement('button');accept.type='button';accept.className='primary';accept.textContent='Přijmout';accept.onclick=()=>write({type:'tradeReply',tradeId:t.id,decision:'accept'},true);row.append(accept);}
+   const cancel=document.createElement('button');cancel.type='button';cancel.className='outline';cancel.textContent=incoming?'Odmítnout':'Zrušit';cancel.onclick=()=>write({type:'tradeReply',tradeId:t.id,decision:'cancel'},true);row.append(cancel);
+   card.append(title,body,row);root.append(card);
+  }
+ }
+}
+function openTrade(target=null){
+ updateTrade(true);if(target!==null)$('tradeTarget').value=String(target);tradeForm();$('tradeDialog').showModal();
+}
+$('tradeBtn').onclick=()=>openTrade();
+for(const id of ['tradeSource','tradeTarget','tradeGive','tradeWant','tradeAmount','tradeRequest']){$(id).onchange=tradeForm;$(id).oninput=tradeForm;}
+$('offerSend').onclick=async()=>{
+ const source=Number($('tradeSource').value),target=Number($('tradeTarget').value),give=$('tradeGive').value||'water',want=$('tradeWant').value||'energy',amount=Number($('tradeAmount').value),request=Number($('tradeRequest').value);
+ const r=await write({type:'tradeOffer',source,target,give,want,amount,request},true);if(r?.ok)toast('Nabídka odeslána.');
+};
 function armPing(){pingArmed=!pingArmed;$('pingBtn').classList.toggle('active',pingArmed);if(pingArmed)toast('Klikni na místo, kde potřebujete spolupracovat.');}
 let lastPingSent=-10000;function sendPing(p){if(!p||!connected)return;const now=performance.now();if(now-lastPingSent<1500)return;lastPingSent=now;write({type:'ping',x:p.x,z:p.z});pingArmed=false;$('pingBtn').classList.remove('active');toast('Místo označeno pro tým.');}
 $('pingBtn').onclick=armPing;
-function paint(){if(!hover||!connected||mode!=='terrain')return;write({type:'brush',tool:selected,x:hover.x,z:hover.z,radius,power,target:flatTarget})}
+let lastManaNotice=-10000;
+function paint(){if(!hover||!connected||mode!=='terrain')return;const k=myKingdom(),cost=.25+radius*radius*.018*power;if(k&&k.mana<cost){if(performance.now()-lastManaNotice>2000){toast('Nedostatek many. Počkej na obnovu.');lastManaNotice=performance.now();}return;}write({type:'brush',tool:selected,x:hover.x,z:hover.z,radius,power,target:flatTarget})}
 async function place(p){if(!p||!state)return;const t=selectedBuild;
  if(t==='inspect'){const b=nearestBuilding(p);selectBuilding(b?.id??null);return;}
  if(t==='demolish'){await removeBuilding(nearestBuilding(p));return;}
@@ -575,13 +693,13 @@ function render(now){
  gl.depthMask(true);gl.disable(gl.BLEND);if(state){effectMesh(now);draw('effects',3);}
  if(heights&&state){
   const marks=[],marked=selectedBuilding(),under=hover?nearestBuilding(hover):null;
-  if(networkVisible){for(const [a,b] of state.civil.stats.links){const A=buildingById(a),B=buildingById(b);if(A&&B)pathStrip(marks,A,B,rgb('c1e1a1'),.043,true);}}
+  if(networkVisible){for(const [a,b] of state.civil.stats.links){const A=buildingById(a),B=buildingById(b);if(A&&B)pathStrip(marks,A,B,rgb(ownerColor(A).slice(1)),.043,true);}}
   if(marked)ring(marks,marked.x,marked.z,structures[marked.type].r+.35,rgb('ffe4a0'),.1);
   let hoverText='';
   if(hover&&!rotating){
    if(mode==='terrain'){ring(marks,hover.x,hover.z,radius,selected==='water'||selected==='drain'?rgb('d6fff5'):rgb('fff1b7'));hoverText=terrainTools.find(t=>t[0]===selected)[1]+' · '+heightAt(hover.x,hover.z).toFixed(1)+' m';}
    else if(structures[selectedBuild]){const p=preview(hover,selectedBuild),r=structures[selectedBuild].r;ring(marks,hover.x,hover.z,r,p.valid?rgb('b5f2ab'):rgb('ffc191'),.13);ring(marks,hover.x,hover.z,.18,p.valid?rgb('b5f2ab'):rgb('ffc191'),.06);hoverText=structures[selectedBuild].name+' · '+p.text;
-    if(networkVisible&&p.valid){for(const b of allBuildings())if(distance(hover,b)<=(selectedBuild==='hub'||b.type==='hub'?25:15))pathStrip(marks,hover,b,rgb('d6ed9c'),.055,true);}
+    if(networkVisible&&p.valid){for(const b of allBuildings())if(mine(b)&&distance(hover,b)<=(selectedBuild==='hub'||b.type==='hub'?25:15))pathStrip(marks,hover,b,rgb('d6ed9c'),.055,true);}
    }else if(under){ring(marks,under.x,under.z,structures[under.type].r+.3,selectedBuild==='demolish'?rgb('ffae95'):rgb('fff2b7'),.1);hoverText=under.name;}
   }
   const labels=$('remoteLabels');labels.replaceChildren();
@@ -592,8 +710,8 @@ function render(now){
   if(disaster?.type==='volcano'){const c=rgb('ff9555');ring(marks,disaster.x,disaster.z,5.4,c,.14);addLabel(disaster.x,disaster.z,heightAt(disaster.x,disaster.z,true)+4,disaster.phase==='warning'?'⚠ Hrozí erupce':'Sopečný kráter','alert');}
   for(const p of allSprings()){ring(marks,p.x,p.z,.78,rgb('94f4d8'),.09);if(cam.dist<95)addLabel(p.x,p.z,heightAt(p.x,p.z,true)+1.55,'Pramen','spring','#8bdcbd');}
   for(const b of allBuildings()){
-   if(b.type==='settlement'){const bad=b.trend<-.02;addLabel(b.x,b.z,heightAt(b.x,b.z,true)+2.95,b.name+' · '+b.population+(b.trend>.02?' ↑':bad?' ↓':''),b.id===selectedId?'selected':bad?'alert':'');}
-   else if(b.id===selectedId||b.id===under?.id||cam.dist<40){const offset=b.type==='wind'?4.15:b.type==='hydro'?2.4:2.1;addLabel(b.x,b.z,heightAt(b.x,b.z,true)+offset,b.name+(b.output>.02?' · '+b.output.toFixed(1)+'/s':''),b.id===selectedId?'selected':b.health<30?'alert':'');}
+   if(b.type==='settlement'){const bad=b.trend<-.02;addLabel(b.x,b.z,heightAt(b.x,b.z,true)+2.95,b.name+' · '+b.population+(b.trend>.02?' ↑':bad?' ↓':''),b.id===selectedId?'selected':bad?'alert':'',ownerColor(b));}
+   else if(b.id===selectedId||b.id===under?.id||cam.dist<40){const offset=b.type==='wind'?4.15:b.type==='hydro'?2.4:2.1;addLabel(b.x,b.z,heightAt(b.x,b.z,true)+offset,b.name+(b.output>.02?' · '+b.output.toFixed(1)+'/s':''),b.id===selectedId?'selected':b.health<30?'alert':'',ownerColor(b));}
   }
   for(const p of state.pings||[]){const c=rgb(p.color.slice(1)),r=1.15+.45*Math.sin(now/180);ring(marks,p.x,p.z,r,c,.12);ring(marks,p.x,p.z,r+.5,c,.08);addLabel(p.x,p.z,heightAt(p.x,p.z,true)+2.6,'⚑ '+p.name+' · sem','ping',p.color);}
   upload('marks',marks);draw('marks',3);

@@ -69,3 +69,32 @@ body.drought #scene{filter:saturate(.7) sepia(.17)}
 #roomDialog{max-height:90vh;overflow:auto}
 @media(max-width:850px) and (min-width:551px){.overview{top:60px;width:min(430px,calc(100% - 370px));padding:6px}.overviewHead h2{font-size:11px}.overviewHead p{font-size:8px}.overviewStats>div{padding:3px 4px}.overviewStats strong{font-size:14px}.overviewStats small{font-size:8px}.clock{font-size:9px;padding:3px}.disasterNotice{gap:4px;padding:5px}}
 @media(max-width:550px){.overview{top:59px;width:calc(100% - 20px);padding:6px 7px}.overviewStats strong{font-size:14px}.overviewStats span,.overviewStats small{font-size:8px}.overviewHead h2{font-size:12px}.overviewHead p{font-size:8px}.world{top:164px;max-height:calc(100vh - 352px)}body:has(#disasterNotice:not([hidden])) .world{top:221px;max-height:calc(100vh - 409px)}}
+/* Civilization profile, progress and optional diplomacy. */
+.progressGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:5px}
+.progressGrid .milestone{margin:0;gap:5px;min-width:0;white-space:nowrap;line-height:1.3}
+.progressGrid .milestone span{overflow:hidden;text-overflow:ellipsis;max-width:76%}
+.progressGrid .milestone .meter{min-width:20px}
+.manaStat .meter i{background:#bba3ed}.developmentBtn{border:0;background:transparent;color:#e3d2a3;padding:0;text-align:left;width:100%;font-size:9px}
+.toolPrice{font-size:9px;font-weight:650;color:#c3b4e6;line-height:1.1;white-space:nowrap}.tool.locked{opacity:.52;border-color:#78928933}.tool.locked.selected{opacity:.8}.tool.locked .toolPrice{color:#e2cbc0}
+#buildList{max-height:min(52vh,398px);overflow:auto;scrollbar-width:thin;padding:1px}
+#buildList .tool{min-height:59px;gap:2px;padding:5px 6px}
+#buildList .toolIcon{font-size:20px;height:20px}
+.tradeButton{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.tradeButton b{border-radius:8px;background:#d3bc7d;color:#293d34;font-size:10px;padding:1px 5px}
+.civRank small{font-size:9px;white-space:nowrap;flex-shrink:0}.civRank span{min-width:0}
+.teamGoal{display:grid;gap:5px;color:#c7d9ca;margin:9px 0;font-size:10px}.teamGoal .meter i{background:#8ad0aa}
+#developmentDialog,#tradeDialog{width:440px;max-height:88vh;overflow:auto}
+.levelList{display:grid;gap:7px;margin:12px 0}
+.levelCard{background:#253c35;border:1px solid #6f918444;border-radius:8px;padding:10px}
+.levelCard.unlocked{border-color:#a6c58e81}.levelCard.lockedLevel{opacity:.74}
+.levelTop{display:flex;justify-content:space-between;align-items:center;gap:6px;color:#e5dfc2;font-size:13px}.levelTop span{font-size:11px;color:#a8c9af}
+.levelCard p{margin:5px 0 0;font-size:11px;color:#b9cbc0;line-height:1.4}
+.tradeRoute,.tradeResources{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+#tradeDialog select{width:100%;min-width:0;display:block;margin:6px 0;padding:9px 8px;color:#eef6eb;background:#142f29;border:1px solid #6c9385;border-radius:7px;font:inherit;font-size:12px;text-overflow:ellipsis}
+#tradeDialog label{margin:5px 0 2px}#tradeDialog input{font-size:13px}
+.tradeBalance{font-size:11px;color:#bdd1c6;line-height:1.4;margin:3px 0 8px}
+.tradeHeading{font-size:14px;color:#e8dfc7;margin:6px 0}.tradeOffers{display:grid;gap:7px}
+.tradeCard{border:1px solid #6b948065;border-radius:8px;background:#294438;padding:9px}.tradeCard.incoming{border-color:#d4be7e79}.tradeCard b{font-size:12px;color:#f0e2ba;display:block}.tradeCard p{font-size:11px;line-height:1.4;margin:6px 0;color:#cbdbce}.tradeActions{display:flex;gap:8px}.tradeActions button{flex:1;font-size:11px;padding:7px}
+button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:850px){.progressGrid{gap:4px}.progressGrid .milestone,.progressGrid button{font-size:8px}.civRank small{font-size:8px}#buildList .tool{min-height:51px;padding:4px}#buildList .toolIcon{height:17px;font-size:17px}.toolPrice{font-size:8px}}
+@media(max-width:550px){.tradeButton{padding:7px 8px;font-size:15px}.tradeButton span{display:none}.tradeButton b{font-size:9px;padding:1px 4px}#roomBtn{max-width:108px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#buildList .tool{min-height:40px;padding:3px 1px;gap:1px}#buildList .toolIcon{font-size:15px;height:15px}.toolPrice{font-size:8px}.build-mode .bottom{bottom:212px}.progressGrid{gap:7px}.tradeRoute,.tradeResources{gap:7px}}
