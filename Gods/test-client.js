@@ -15,21 +15,40 @@ const ids={};for(const m of fs.readFileSync(__dirname+'/public/index.html','utf8
 ids.inspectBtn.className='tool';ids.inspectBtn.dataset.build='inspect';ids.demolishBtn.className='tool';ids.demolishBtn.dataset.build='demolish';
 const document={getElementById:id=>ids[id]||null,createElement:t=>new El(t),body:new El('body'),querySelectorAll:s=>s==='.tool'?tags.filter(e=>e.className==='tool'):[],querySelector:()=>null};
 const soundEvents=[],settings=new Map(),audioState={enabled:true,available:true,unlock:async()=>true,setEnabled:async v=>{audioState.enabled=v;return v;},setVisible(){},update:s=>soundEvents.push(['ambient',s.speed]),play:k=>soundEvents.push(['effect',k])};
-const requests=[];let source,frame;class ES{constructor(){source=this;this.h={}}addEventListener(k,f){this.h[k]=f}close(){}emit(k,data){this.h[k]({data:JSON.stringify(data)})}}
-const env={TerraformAudio:()=>audioState,document,window:{addEventListener(){}},innerWidth:1280,innerHeight:800,devicePixelRatio:1,EventSource:ES,fetch:(url,opt)=>{requests.push(JSON.parse(opt.body));return Promise.resolve({ok:true,json:async()=>({ok:true,buildingId:99})})},localStorage:{getItem:k=>settings.get(k)||null,setItem:(k,v)=>settings.set(k,v)},location:{search:'',href:'http://localhost:3000'},URL,URLSearchParams,history:{replaceState(){}},navigator:{},performance:{now:()=>2000},requestAnimationFrame:cb=>{frame=cb},setTimeout:()=>0,clearTimeout(){},confirm:()=>true,prompt(){},atob:s=>Buffer.from(s,'base64').toString('binary'),console};
+const requests=[];let source,frame;class ES{constructor(url){source=this;this.url=url;this.h={}}addEventListener(k,f){this.h[k]=f}close(){this.closed=true;}emit(k,data){this.h[k]({data:JSON.stringify(data)})}}
+const env={TerraformAudio:()=>audioState,document,window:{addEventListener(){}},innerWidth:1280,innerHeight:800,devicePixelRatio:1,EventSource:ES,fetch:(url,opt)=>{if(url==='/rooms'&&!opt?.method)return Promise.resolve({ok:true,json:async()=>({ok:true,total:1,rooms:[{code:'ISLAND',players:1,capacity:12,full:false}]})});if(url.startsWith('/rooms'))return Promise.resolve({ok:true,json:async()=>({ok:true,room:{code:opt?.method==='POST'?'NEW-WORLD':'ISLAND',players:1,capacity:12,full:false}})});requests.push(JSON.parse(opt.body));return Promise.resolve({ok:true,json:async()=>({ok:true,buildingId:99})})},localStorage:{getItem:k=>settings.get(k)||null,setItem:(k,v)=>settings.set(k,v)},location:{search:'',href:'http://localhost:3000'},URL,URLSearchParams,history:{replaceState(){}},navigator:{},performance:{now:()=>2000},requestAnimationFrame:cb=>{frame=cb},setTimeout:()=>0,clearTimeout(){},confirm:()=>true,prompt(){},atob:s=>Buffer.from(s,'base64').toString('binary'),console};
 (async()=>{
 vm.runInNewContext(fs.readFileSync(__dirname+'/public/app.js','utf8'),env);
+assert.equal(source,undefined,'no connection before room choice');
+await Promise.resolve();await Promise.resolve();await Promise.resolve();
+ids.lobbyCode.value='ISLAND';await ids.lobbyJoin.onclick();assert.ok(source.url.includes('room=ISLAND'));
+
 const w=makeWorld();const a=K.claim(w,'a'.repeat(48),'Alpha').kingdom,b=K.claim(w,'b'.repeat(48),'Beta').kingdom;
 source.emit('hello',{id:'one',room:'ISLAND',kingdomId:a.id,token:'a'.repeat(48),auth:'secret'});
 const snap=w=>({n:N,size:SIZE,seed:w.seed,h:pack(w.h),w:pack(w.w),volume:100,flow:true,speed:5,rain:w.rain,civil:C.serialize(w),weather:D.snapshot(w),strategy:K.snapshot(w),dayTime:w.dayTime,pings:[],players:[{id:'one',kingdomId:a.id,name:'Alpha',color:'#f4d38b',x:null,z:null,tool:'raise'}]});
 C.economy(w);source.emit('state',snap(w));frame(1000);
-assert.ok(ids.loading.classList.contains('done'));assert.equal(ids.townCount.textContent,0);
+assert.ok(ids.loading.classList.contains('done'));assert.equal(ids.lobby.hidden,true);assert.equal(ids.townCount.textContent,0);
 assert.ok(soundEvents.some(e=>e[0]==='ambient'));
 ids.soundBtn.onclick();await Promise.resolve();assert.equal(ids.soundBtn['aria-pressed'],'false');assert.equal(settings.get('terraformSound'),'off');
 ids.soundBtn.onclick();await Promise.resolve();assert.equal(ids.soundBtn['aria-pressed'],'true');assert.equal(settings.get('terraformSound'),'on');
 ids.buildTab.onclick();assert.equal(ids.buildTools.hidden,false);assert.equal(ids.buildList.children.length,12);
 w.h.fill(2);w.w.fill(0);w.springs=[];
 for(let z=20;z<=30;z++)for(let x=14;x<=24;x++){w.h[idx(x,z)]=0;w.w[idx(x,z)]=1.5;}
+// Mobile interaction: camera mode pans without brush requests; pinch cannot accidentally build, tap tools can.
+env.innerWidth=390;env.innerHeight=844;source.emit('state',snap(w));ids.cameraBtn.onclick();frame(2000);
+const gesture=(type,id,x,y)=>ids.scene.handlers[type]({type,pointerType:'touch',pointerId:id,clientX:x,clientY:y,button:0,preventDefault(){}});
+const before=()=>requests.filter(r=>r.type==='brush'||r.type==='build').length;
+let count=before(),eye=Array.from(uniforms.uEye);
+gesture('pointerdown',1,195,422);gesture('pointermove',1,235,445);gesture('pointerup',1,235,445);frame(2010);
+assert.notDeepEqual(Array.from(uniforms.uEye),eye);assert.equal(before(),count,'camera pan has no terrain action');
+ids.cameraBtn.onclick();frame(2020);
+ids.mobileTools.onclick();assert.ok(document.body.classList.contains('mobile-tools-open'));ids.toolList.children[0].onclick();assert.equal(ids.mobileMode['aria-pressed'],'true');assert.ok(!document.body.classList.contains('mobile-tools-open'));
+count=before();gesture('pointerdown',1,195,422);gesture('pointerup',1,195,422);assert.equal(before(),count+1);assert.equal(requests.at(-1).type,'brush');
+ids.buildList.children[0].onclick();count=before();
+gesture('pointerdown',1,170,422);gesture('pointerdown',2,220,422);gesture('pointermove',2,265,430);gesture('pointerup',2,265,430);gesture('pointerup',1,170,422);frame(2030);
+assert.equal(before(),count,'pinch has no accidental build');
+ids.cameraBtn.onclick();frame(2040);gesture('pointerdown',1,195,422);gesture('pointerup',1,195,422);assert.equal(before(),count+1);assert.equal(requests.at(-1).type,'build');
+ids.mobileWorld.onclick();assert.ok(document.body.classList.contains('mobile-world-open'));ids.mobileWorld.onclick();env.innerWidth=1280;env.innerHeight=800;ids.cameraBtn.onclick();
 const create=(type,x,z,owner=a.id)=>{let r=C.build(w,type,x,z,owner);assert.ok(r.ok,type+':'+r.error);return r.building};
 const s=create('settlement',31,25);
 for(const [type,x,z] of [['pump',26.5,22],['farm',37,25],['wind',33,32],['solar',43,32],['fish',26.5,28],['hydro',21,24],['hub',47,40],['warehouse',42,43],['greenhouse',39,35],['battery',47,47],['monument',54,37]])create(type,x,z);
@@ -67,5 +86,7 @@ D.start(w,'drought');w.simTime+=16;D.tick(w);source.emit('state',snap(w));frame(
 D.setEnabled(w,false);source.emit('state',snap(w));assert.ok(!document.body.classList.contains('drought'));assert.ok(ids.disasterNotice.hidden);assert.equal(ids.disastersState.textContent,'Vypnuto');
 ids.reset.onclick();assert.equal(requests.at(-1).type,'reset');
 assert.ok(soundEvents.some(e=>e[1]==='warning'));assert.ok(soundEvents.some(e=>e[1]==='volcano'));assert.ok(soundEvents.some(e=>e[1]==='tsunami'));assert.ok(soundEvents.some(e=>e[1]==='drought'));
-console.log('PASS: client startup, sound toggle and events, all twelve building models, civilization filtering and ownership, barter dialog, WebGL drawing path, construction menu, population, inspection, renaming, demolition, network display, pings, day/night lighting, all four hazard visual paths, shared hazard switch and world controls (mock DOM/WebGL).');
+const first=source;ids.roomBtn.onclick();ids.backToMenu.onclick();assert.ok(first.closed);assert.equal(ids.lobby.hidden,false);
+ids.lobbyCode.value='NEW-WORLD';await ids.lobbyCreate.onclick();assert.ok(source.url.includes('room=NEW-WORLD'));assert.notEqual(source,first);ids.lobbyCancel.onclick();assert.ok(source.closed);
+console.log('PASS: lobby join/create/leave and mobile touch camera/actions, client startup, sound toggle and events, all twelve building models, civilization filtering and ownership, barter dialog, WebGL drawing path, construction menu, population, inspection, renaming, demolition, network display, pings, day/night lighting, all four hazard visual paths, shared hazard switch and world controls (mock DOM/WebGL).');
 })().catch(e=>{console.error(e);process.exitCode=1;});

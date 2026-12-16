@@ -42,7 +42,7 @@
    smooth(layers.rumble.g.gain,volcano ? .20 : tsunami ? .13 : 0,.55);
   }
   function unlock(){
-   if(!enabled||!visible||!init())return Promise.resolve(false);
+   if(!enabled||!init())return Promise.resolve(false);
    if(ctx.state==='running')return Promise.resolve(true);
    if(!resuming){try{resuming=Promise.resolve(ctx.resume()).then(()=>ctx?.state==='running',()=>false).finally(()=>{resuming=null;});}catch{return Promise.resolve(false);}}
    return resuming;

@@ -2,7 +2,7 @@
 (()=>{
 const $=id=>document.getElementById(id);
 const canvas=$('scene'),gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:false});
-if(!gl){$('loading').querySelector('h2').textContent='WebGL není dostupné';$('loading').querySelector('p').textContent='Zkus prohlížeč s hardwarovou akcelerací.';return;}
+if(!gl){$('lobby').hidden=true;$('loading').classList.remove('done');$('loading').querySelector('h2').textContent='WebGL není dostupné';$('loading').querySelector('p').textContent='Zkus prohlížeč s hardwarovou akcelerací.';return;}
 const N=109,S=N-1,I=(x,z)=>z*N+x;
 const OVERVIEW_DISTANCE=155,MAX_DISTANCE=236;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -147,7 +147,7 @@ function camera(){
  const aspect=canvas.width/canvas.height;
  view={eye,right,up,forward,aspect,fov:42*Math.PI/180,vp:matMul(perspective(42*Math.PI/180,aspect,.1,600),vm)};
 }
-function resize(){const d=Math.min(devicePixelRatio||1,2);const w=Math.round(innerWidth*d),h=Math.round(innerHeight*d);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h)}}
+function resize(){const d=Math.min(devicePixelRatio||1,mobileLayout()?1.35:2);const w=Math.round(innerWidth*d),h=Math.round(innerHeight*d);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h)}}
 function rayPick(px,py){
  if(!heights)return null;
  const x=px/innerWidth*2-1,y=1-py/innerHeight*2,t=Math.tan(view.fov/2);
@@ -363,6 +363,25 @@ function animateProps(now){
  }
  upload('wheels',arr);upload('people',people);
 }
+const mobileMedia=typeof matchMedia==='function'?matchMedia('(max-width: 700px), (pointer: coarse)'):null;
+const mobileLayout=()=>mobileMedia?mobileMedia.matches:innerWidth<=700;
+let touchMode='camera',mobileDrawer=null;
+function setDrawer(value){
+ mobileDrawer=value;document.body.classList.toggle('mobile-tools-open',value==='tools');document.body.classList.toggle('mobile-world-open',value==='world');
+ $('mobileTools').setAttribute('aria-pressed',String(value==='tools'));$('mobileWorld').setAttribute('aria-pressed',String(value==='world'));
+}
+function setTouchMode(value){
+ touchMode=value;const b=$('mobileMode');b.innerHTML=value==='camera'?'✥ <span>Kamera</span>':'✦ <span>Nástroj</span>';b.setAttribute('aria-pressed',String(value==='action'));
+ $('touchHint').textContent=value==='camera'?'Posuň krajinu prstem':mode==='terrain'?terrainTools.find(t=>t[0]===selected)[1]+' · klepni nebo drž':(structures[selectedBuild]?.name|| (selectedBuild==='inspect'?'Prohlédnout':'Zbourat'))+' · klepni na mapu';
+ hover=null;painting=false;
+}
+$('mobileMode').onclick=()=>{setDrawer(null);setTouchMode(touchMode==='camera'?'action':'camera');};
+$('mobileTools').onclick=()=>setDrawer(mobileDrawer==='tools'?null:'tools');
+$('mobileWorld').onclick=()=>setDrawer(mobileDrawer==='world'?null:'world');
+$('mobileMinus').onclick=()=>{cam.dist=clamp(cam.dist*1.22,22,MAX_DISTANCE);};
+$('mobilePlus').onclick=()=>{cam.dist=clamp(cam.dist/1.22,22,MAX_DISTANCE);};
+$('mobileRotate').onclick=()=>{cam.yaw+=Math.PI/4;};
+function mobileSelectTool(){if(mobileLayout()){setDrawer(null);setTouchMode('action');}}
 function showMode(m){
  mode=m;document.body.classList.toggle('build-mode',m==='build');$('terrainTab').classList.toggle('active',m==='terrain');$('buildTab').classList.toggle('active',m==='build');$('terrainTools').hidden=m!=='terrain';$('buildTools').hidden=m!=='build';$('buildHint').hidden=m!=='build';
  refreshTools();
@@ -375,8 +394,8 @@ function refreshTools(){
  });
  $('toolInfo').textContent=mode==='terrain'?terrainTools.find(t=>t[0]===selected)[2]:structures[selectedBuild]?.desc||(selectedBuild==='inspect'?'Klikni na stavbu pro její stav a zásoby.':'Klikni na stavbu, kterou chceš odstranit.');
 }
-function chooseTerrain(name){selected=name;showMode('terrain')}
-function chooseBuild(name){selectedBuild=name;showMode('build');const e=structures[name]?restriction(name):'';if(e)toast(e)}
+function chooseTerrain(name){selected=name;showMode('terrain');mobileSelectTool();}
+function chooseBuild(name){selectedBuild=name;showMode('build');const e=structures[name]?restriction(name):'';if(e)toast(e);else mobileSelectTool()}
 for(const [i,t] of terrainTools.entries()){const b=document.createElement('button');b.className='tool';b.dataset.tool=t[0];b.title=t[2];b.innerHTML='<em>'+(i+1)+'</em><span class="toolIcon">'+t[3]+'</span><small>'+t[1]+'</small>';b.onclick=()=>chooseTerrain(t[0]);$('toolList').append(b)}
 for(const [key,t] of Object.entries(structures)){const b=document.createElement('button');b.className='tool';b.dataset.build=key;b.title=t.desc;b.innerHTML='<span class="toolIcon">'+t.icon+'</span><small>'+t.name+'</small><span class="toolPrice">◈ '+COST[key]+'</span>';b.onclick=()=>chooseBuild(key);$('buildList').append(b)}
 $('inspectBtn').onclick=()=>chooseBuild('inspect');$('demolishBtn').onclick=()=>chooseBuild('demolish');$('terrainTab').onclick=()=>showMode('terrain');$('buildTab').onclick=()=>showMode('build');
@@ -384,6 +403,7 @@ showMode('terrain');
 $('radius').oninput=e=>{radius=+e.target.value;$('radiusVal').textContent=radius.toLocaleString('cs-CZ')+' m';};
 $('power').oninput=e=>{power=+e.target.value;$('powerVal').textContent=Math.round(power*100)+' %';};
 const safeStore={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+let inGame=false,joining=false,lobbyGeneration=0,lobbyTimeout=null,listGeneration=0;
 const audio=globalThis.TerraformAudio({enabled:safeStore.get('terraformSound')!=='off'});
 function refreshSound(){
  const b=$('soundBtn'),enabled=audio.enabled&&audio.available,label=!audio.available?'Zvuk není dostupný':enabled?'Vypnout zvuk':'Zapnout zvuk';
@@ -393,7 +413,8 @@ refreshSound();
 function unlockSound(){audio.unlock().then(refreshSound);}
 window.addEventListener('pointerdown',unlockSound,{capture:true,passive:true});
 window.addEventListener('keydown',unlockSound,{capture:true});
-document.addEventListener?.('visibilitychange',()=>audio.setVisible(!document.hidden));
+document.addEventListener?.('visibilitychange',()=>audio.setVisible(inGame&&!document.hidden));
+audio.setVisible(false);
 $('soundBtn').onclick=()=>{const enabled=!audio.enabled;safeStore.set('terraformSound',enabled?'on':'off');audio.setEnabled(enabled).then(refreshSound);refreshSound();};
 let audioBaseline=null;
 function updateAudio(next){
@@ -405,26 +426,84 @@ function updateAudio(next){
  }
  audioBaseline={seed:next.seed,level,pings};
 }
-let room=(new URLSearchParams(location.search).get('room')||'ISLAND').toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0,18)||'ISLAND';
+let room='';
 const pageParams=new URLSearchParams(location.search),profile=(pageParams.get('profile')||'default').replace(/[^a-zA-Z0-9-]/g,'').slice(0,40)||'default',nameKey=profile==='default'?'terraformName':'terraformName:'+profile,tokenKey='terraformToken:'+profile;
 function makeToken(){const bytes=new Uint8Array(24);if(globalThis.crypto?.getRandomValues)globalThis.crypto.getRandomValues(bytes);else for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256);return Array.from(bytes,v=>v.toString(16).padStart(2,'0')).join('');}
 let token=safeStore.get(tokenKey);if(!/^[a-f0-9]{32,64}$/i.test(token||'')){token=makeToken();safeStore.set(tokenKey,token);}
 let name=safeStore.get(nameKey)||'Stvořitel '+Math.floor(10+Math.random()*90);safeStore.set(nameKey,name);
 function write(action,report=false){
  if(!connected||!playerId){if(report)toast('Nejsi připojen k serveru.');return Promise.resolve(null);}
- return fetch('/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...action,room,id:playerId,auth:sessionAuth})}).then(async res=>{let result;try{result=await res.json()}catch{result={ok:false,error:'Chyba spojení'}}if(report&&!result.ok){toast(result.error||'Akce se nezdařila.');audio.play('error');}
+ const requestStream=events;return fetch('/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...action,room,id:playerId,auth:sessionAuth})}).then(async res=>{let result;try{result=await res.json()}catch{result={ok:false,error:'Chyba spojení'}}if(requestStream!==events)return null;if(report&&!result.ok){toast(result.error||'Akce se nezdařila.');audio.play('error');}
  if(result.ok){if(action.type==='build'||action.type==='demolish')audio.play(action.type);else if(action.type==='brush')audio.play(action.tool==='water'?'water':action.tool==='drain'?'drain':'ground');}
  return result;}).catch(()=>{if(report)toast('Chyba připojení.');return null;});
 }
 function unpack(v){const s=atob(v),a=new Float32Array(s.length/2);for(let i=0;i<a.length;i++){let x=s.charCodeAt(i*2)|(s.charCodeAt(i*2+1)<<8);if(x&32768)x-=65536;a[i]=x/100;}return a}
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').classList.remove('show'),3500)}
 let structureSignature='';
+const lobbyDefault='Zvol místnost nebo vytvoř vlastní. Prázdný kód vytvoří náhodný.';
+function cleanCode(v){return String(v||'').trim().toUpperCase();}
+function lobbyMessage(msg,error=false){$('lobbyStatus').textContent=msg;$('lobbyStatus').classList.toggle('error',error);}
+function lobbyBusy(value){joining=value;$('lobbyJoin').disabled=value;$('lobbyCreate').disabled=value;$('lobbyCancel').hidden=!value;}
+async function roomRequest(url,options){
+ const r=await fetch(url,options),data=await r.json();if(!r.ok||!data.ok)throw Error(data.error||'Server není dostupný.');return data;
+}
+async function refreshRooms(){
+ if(inGame)return;const id=++listGeneration;$('lobbyRefresh').disabled=true;
+ try{
+  const data=await roomRequest('/rooms');if(id!==listGeneration||inGame)return;
+  const list=$('roomList');list.replaceChildren();$('lobbyCount').textContent=data.total?'('+data.total+')':'';
+  $('roomListStatus').hidden=data.rooms.length>0;$('roomListStatus').textContent='Zatím žádná místnost. Vytvoř první svět.';
+  for(const info of data.rooms){
+   const b=document.createElement('button');b.className='roomEntry';b.type='button';b.disabled=!!info.full;
+   const code=document.createElement('strong');code.textContent=info.code;
+   const status=document.createElement('small');status.textContent=info.full?'Plná · '+info.players+'/'+info.capacity:info.players?info.players+'/'+info.capacity+' online':'Uložený svět · 0 online';
+   const dot=document.createElement('i');dot.className=info.players?'roomLive':'roomIdle';b.append(dot,code,status);
+   b.onclick=()=>{$('lobbyCode').value=info.code;enterLobbyRoom(false);};list.append(b);
+  }
+ }catch(e){if(id===listGeneration&&!inGame){$('roomList').replaceChildren();$('roomListStatus').hidden=false;$('roomListStatus').textContent='Místnosti nelze načíst. Zkus Obnovit.';}}
+ finally{if(id===listGeneration)$('lobbyRefresh').disabled=false;}
+}
+function stopStream(){const stream=events;events=null;if(stream)stream.close();connected=false;playerId=null;sessionAuth=null;}
+function cancelJoining(msg=lobbyDefault,error=false){lobbyGeneration++;clearTimeout(lobbyTimeout);stopStream();lobbyBusy(false);lobbyMessage(msg,error);refreshRooms();}
+function resetForRoom(){
+ state=null;showAllTowns=false;kingdomId=null;$('disastersToggle').disabled=true;dayDisplay=null;lastDisasterKey='';hazardSignature='';updateHazard([]);selectedId=null;structureSignature='';structuresMap=new Map();
+ for(const [,e] of townEls)e.btn.remove();townEls.clear();
+ $('inspector').hidden=true;setDrawer(null);setTouchMode('camera');resetInteraction();
+ Object.assign(cam,{x:S/2,z:S/2,dist:OVERVIEW_DISTANCE,yaw:.71,pitch:.83});camera();
+}
+async function enterLobbyRoom(create){
+ if(joining||inGame)return;
+ const code=cleanCode($('lobbyCode').value);if((!create&&!code)||(code&&!/^[A-Z0-9-]{1,18}$/.test(code))){lobbyMessage('Zadej platný kód: písmena A–Z, číslice nebo pomlčka (max. 18).',true);return;}
+ name=$('lobbyName').value.trim().slice(0,22)||name;safeStore.set(nameKey,name);$('lobbyName').value=name;
+ const generation=++lobbyGeneration;lobbyBusy(true);lobbyMessage(create?'Vytvářím svět…':'Připojuji…');
+ try{
+  const data=create?await roomRequest('/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,token,name})}):await roomRequest('/rooms?code='+encodeURIComponent(code));
+  if(generation!==lobbyGeneration)return;
+  if(data.room.full)throw Error('Místnost je plná. Vyber jinou.');
+  room=data.room.code;$('lobbyCode').value=room;resetForRoom();connect();
+  lobbyTimeout=setTimeout(()=>{if(!inGame&&generation===lobbyGeneration)cancelJoining('Připojení trvá příliš dlouho. Zkus to znovu.',true);},12000);
+ }catch(e){if(generation===lobbyGeneration){lobbyBusy(false);lobbyMessage(e.message,true);refreshRooms();}}
+}
+function enterGame(){
+ if(inGame)return;inGame=true;clearTimeout(lobbyTimeout);lobbyBusy(false);$('lobby').hidden=true;document.body.classList.remove('lobby-open');
+ safeStore.set('terraformLastRoom:'+profile,room);const u=new URL(location.href);u.searchParams.set('room',room);history.replaceState(null,'',u);
+ audio.setVisible(!document.hidden);unlockSound();
+}
+function showLobby(){
+ inGame=false;lobbyGeneration++;clearTimeout(lobbyTimeout);stopStream();resetForRoom();audio.setVisible(false);
+ for(const id of ['roomDialog','tradeDialog','developmentDialog','renameDialog','helpDialog'])if($(id).open)$(id).close();
+ $('lobby').hidden=false;document.body.classList.add('lobby-open');$('loading').classList.add('done');$('lobbyName').value=name;$('lobbyCode').value=room||safeStore.get('terraformLastRoom:'+profile)||'';
+ const u=new URL(location.href);u.searchParams.delete('room');history.replaceState(null,'',u);lobbyBusy(false);lobbyMessage(lobbyDefault);refreshRooms();
+}
+$('lobbyJoin').onclick=()=>enterLobbyRoom(false);$('lobbyCreate').onclick=()=>enterLobbyRoom(true);$('lobbyCancel').onclick=()=>cancelJoining();$('lobbyRefresh').onclick=refreshRooms;
+$('lobbyCode').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();enterLobbyRoom(false);}};
+function pollRooms(){if(!inGame&&!joining)refreshRooms();setTimeout(pollRooms,6000);}
 function connect(){
- if(events)events.close();audioBaseline=null;lastDisasterKey='';connected=false;playerId=null;sessionAuth=null;$('status').textContent='Připojuji…';$('roomName').textContent=room;$('dot').classList.remove('online');
- events=new EventSource('/events?room='+encodeURIComponent(room)+'&name='+encodeURIComponent(name)+'&token='+encodeURIComponent(token));
- events.addEventListener('hello',e=>{const d=JSON.parse(e.data);playerId=d.id;sessionAuth=d.auth;kingdomId=d.kingdomId??null;if(d.token){token=d.token;safeStore.set(tokenKey,token);}room=d.room;connected=true;$('roomName').textContent=room;$('status').textContent='Online';$('dot').classList.add('online');});
- events.addEventListener('state',e=>{
-  const next=JSON.parse(e.data);if(next.n!==N)return;
+ stopStream();audioBaseline=null;lastDisasterKey='';connected=false;playerId=null;sessionAuth=null;$('status').textContent='Připojuji…';$('roomName').textContent=room;$('dot').classList.remove('online');
+ const stream=events=new EventSource('/events?existing=1&room='+encodeURIComponent(room)+'&name='+encodeURIComponent(name)+'&token='+encodeURIComponent(token));
+ stream.addEventListener('hello',e=>{if(events!==stream)return;const d=JSON.parse(e.data);playerId=d.id;sessionAuth=d.auth;kingdomId=d.kingdomId??null;if(d.token){token=d.token;safeStore.set(tokenKey,token);}room=d.room;connected=true;$('roomName').textContent=room;$('status').textContent='Online';$('dot').classList.add('online');});
+ stream.addEventListener('state',e=>{
+  if(events!==stream)return;const next=JSON.parse(e.data);if(next.n!==N){if(inGame)showLobby();cancelJoining('Verze serveru a hry se neshodují.',true);return;}
   if(state&&next.seed!==state.seed){selectedId=null;dayDisplay=null;lastDisasterKey='';}
   const hazardCells=next.weather?.cells||[],hazardSig=JSON.stringify(hazardCells),hazardChanged=hazardSig!==hazardSignature;
   if(hazardChanged){updateHazard(hazardCells);hazardSignature=hazardSig;}
@@ -434,10 +513,10 @@ function connect(){
   updateAudio(next);state=next;structuresMap=new Map(allBuildings().map(b=>[b.id,b]));structureSignature=meshSig;
   if(changed){heights=unpack(next.h);water=unpack(next.w);terrainMesh();}
   if(modelChanged)buildingMesh();
-  updatePanel();$('loading').classList.add('done');
+  updatePanel();$('loading').classList.add('done');enterGame();
  });
- events.addEventListener('notice',e=>{const n=JSON.parse(e.data);toast(n.message);if(n.sound)audio.play(n.sound);});
- events.onerror=()=>{connected=false;$('status').textContent='Obnovuji spojení…';$('dot').classList.remove('online');$('loading').querySelector('p').textContent='Server nedostupný – zkouším se znovu připojit.';};
+ stream.addEventListener('notice',e=>{if(events!==stream)return;const n=JSON.parse(e.data);toast(n.message);if(n.sound)audio.play(n.sound);});
+ stream.onerror=()=>{if(events!==stream)return;if(!inGame){cancelJoining('Připojení se nezdařilo. Místnost může být plná nebo server nedostupný.',true);return;}connected=false;$('status').textContent='Obnovuji spojení…';$('dot').classList.remove('online');$('loading').querySelector('p').textContent='Server nedostupný – zkouším se znovu připojit.';};
 }
 function fmt(v,d=1){return Number(v||0).toLocaleString('cs-CZ',{minimumFractionDigits:d,maximumFractionDigits:d})}
 function signed(v,d=1){return (v>0?'+':'')+fmt(v,d)}
@@ -521,9 +600,9 @@ function updateDetail(){
  const group=state.civil.stats.groups.find(g=>g.id===b.group);
  if(group){addDetail(rows,'Sousední osady v síti',String(group.settlements));for(const r of RES)addDetail(rows,'Bilance sítě · '+resNames[r],signed(group.production[r]-group.demand[r])+'/s');}
 }
-function selectBuilding(id){selectedId=id;updateDetail();for(const [i,e] of townEls)e.btn.classList.toggle('selected',i===id)}
+function selectBuilding(id){selectedId=id;if(id&&mobileLayout())setDrawer('world');updateDetail();for(const [i,e] of townEls)e.btn.classList.toggle('selected',i===id)}
 function focus(id){const b=buildingById(id);if(b)Object.assign(cam,{x:b.x,z:b.z,dist:46});}
-$('closeDetail').onclick=()=>selectBuilding(null);$('focusDetail').onclick=()=>focus(selectedId);
+$('closeDetail').onclick=()=>selectBuilding(null);$('focusDetail').onclick=()=>{focus(selectedId);if(mobileLayout())setDrawer(null);};
 $('renameDetail').onclick=()=>{const b=selectedBuilding();if(!b||!mine(b))return;$('townName').value=b.name;$('renameDialog').showModal()};
 $('renameSave').onclick=async()=>{if(selectedId&&$('townName').value.trim()){const r=await write({type:'rename',buildingId:selectedId,name:$('townName').value},true);if(r?.ok)$('renameDialog').close();}};
 async function removeBuilding(b){if(!b)return;if(!mine(b)){toast('Cizí stavby nemůžeš zbourat.');return;}if(b.type==='settlement'&&!confirm('Zbourat osadu '+b.name+' i její domy?'))return;const r=await write({type:'demolish',buildingId:b.id},true);if(r?.ok){if(selectedId===b.id)selectBuilding(null);toast('Stavba odstraněna.');}}
@@ -545,16 +624,15 @@ function minimap(){
  if(danger?.type==='tsunami'){const v=clamp(danger.front||1,1,S)*size/S;ctx.strokeStyle='#c9f8ff';ctx.lineWidth=2;ctx.beginPath();if(danger.side===0||danger.side===2){const z=danger.side===0?v:size-v;ctx.moveTo(0,z);ctx.lineTo(size,z);}else{const x=danger.side===1?size-v:v;ctx.moveTo(x,0);ctx.lineTo(x,size);}ctx.stroke();}
  ctx.strokeStyle='#fff4d2';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(...p(cam.x,cam.z),6,0,Math.PI*2);ctx.stroke();
 }
-map.onclick=e=>{const r=map.getBoundingClientRect(),width=Math.min(r.width,r.height),x=clamp((e.clientX-r.left-(r.width-width)/2)/width*S,0,S),z=clamp((e.clientY-r.top-(r.height-width)/2)/width*S,0,S);if(pingArmed){sendPing({x,z});return;}cam.x=x;cam.z=z;};
+map.onclick=e=>{const r=map.getBoundingClientRect(),width=Math.min(r.width,r.height),x=clamp((e.clientX-r.left-(r.width-width)/2)/width*S,0,S),z=clamp((e.clientY-r.top-(r.height-width)/2)/width*S,0,S);if(pingArmed){sendPing({x,z});return;}cam.x=x;cam.z=z;if(mobileLayout())setDrawer(null);};
 $('disastersToggle').onclick=()=>{if(state&&connected)write({type:'disasters',enabled:state.weather?.enabled===false},true);};
 $('reset').onclick=()=>{if(confirm('Vytvořit nový ostrov? Veškerý terén i stavby v této místnosti budou smazány.')){selectBuilding(null);write({type:'reset'},true);}};
 $('cameraBtn').onclick=()=>Object.assign(cam,{x:S/2,z:S/2,dist:OVERVIEW_DISTANCE,yaw:.71,pitch:.83});
 $('networkBtn').onclick=()=>{networkVisible=!networkVisible;$('networkBtn').classList.toggle('active',networkVisible);if(state)minimap()};
-$('roomBtn').onclick=()=>{$('roomIn').value=room;$('nameIn').value=name;$('roomDialog').showModal()};
+$('roomBtn').onclick=()=>{$('activeRoomCode').textContent=room;$('nameIn').value=name;$('roomDialog').showModal()};
 $('helpBtn').onclick=()=>$('helpDialog').showModal();
 $('saveName').onclick=()=>{name=$('nameIn').value.trim().slice(0,22)||'Stvořitel';safeStore.set(nameKey,name);write({type:'name',name});toast('Jméno uloženo')};
-function joinRoom(key){room=key.toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0,18)||'ISLAND';name=$('nameIn').value.trim().slice(0,22)||name;safeStore.set(nameKey,name);const u=new URL(location.href);u.searchParams.set('room',room);history.replaceState(null,'',u);$('roomDialog').close();state=null;showAllTowns=false;kingdomId=null;$('disastersToggle').disabled=true;dayDisplay=null;lastDisasterKey='';hover=null;selectedId=null;structureSignature='';for(const [,e] of townEls)e.btn.remove();townEls.clear();connect();toast('Místnost '+room)}
-$('join').onclick=()=>joinRoom($('roomIn').value);$('newRoom').onclick=()=>joinRoom('WORLD-'+Math.random().toString(36).slice(2,8).toUpperCase());
+$('backToMenu').onclick=showLobby;
 $('newCivil').onclick=()=>{const u=new URL(location.href);u.searchParams.set('room',room);u.searchParams.set('profile',makeToken().slice(0,12));window.open(u.href,'_blank','noopener')};
 $('invite').onclick=async()=>{const u=new URL(location.href);u.searchParams.set('room',room);u.searchParams.delete('profile');try{await navigator.clipboard.writeText(u.href);toast('Pozvánka zkopírována')}catch{prompt('Zkopíruj tento odkaz:',u.href)}};
 // Progress and trade dialogs are kept separate from the compact play HUD.
@@ -617,7 +695,7 @@ $('offerSend').onclick=async()=>{
  const source=Number($('tradeSource').value),target=Number($('tradeTarget').value),give=$('tradeGive').value||'water',want=$('tradeWant').value||'energy',amount=Number($('tradeAmount').value),request=Number($('tradeRequest').value);
  const r=await write({type:'tradeOffer',source,target,give,want,amount,request},true);if(r?.ok)toast('Nabídka odeslána.');
 };
-function armPing(){pingArmed=!pingArmed;$('pingBtn').classList.toggle('active',pingArmed);if(pingArmed)toast('Klikni na místo, kde potřebujete spolupracovat.');}
+function armPing(){pingArmed=!pingArmed;$('pingBtn').classList.toggle('active',pingArmed);if(pingArmed){if(mobileLayout())setDrawer(null);toast('Klikni na místo, kde potřebujete spolupracovat.');}}
 let lastPingSent=-10000;function sendPing(p){if(!p||!connected)return;const now=performance.now();if(now-lastPingSent<1500)return;lastPingSent=now;write({type:'ping',x:p.x,z:p.z});pingArmed=false;$('pingBtn').classList.remove('active');toast('Místo označeno pro tým.');}
 $('pingBtn').onclick=armPing;
 let lastManaNotice=-10000;
@@ -629,32 +707,69 @@ async function place(p){if(!p||!state)return;const t=selectedBuild;
  const r=await write({type:'build',building:t,x:p.x,z:p.z},true);if(r?.ok){selectedId=r.buildingId;toast(structures[t].name+' postavena.');}
 }
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
+let pendingTouch=null,touchBlocked=false,touchStarted=0,touchApplied=false,touchOrigin=null;
+function resetInteraction(){painting=false;rotating=false;keys.clear();touches.clear();gesture=null;pendingTouch=null;touchBlocked=false;touchApplied=false;touchOrigin=null;hover=null;pingArmed=false;$('pingBtn').classList.remove('active');}
+function panBy(dx,dy){
+ const unit=2*cam.dist*Math.tan(view.fov/2)/Math.max(1,innerHeight);
+ const right=[Math.cos(cam.yaw),-Math.sin(cam.yaw)],forward=[-Math.sin(cam.yaw),-Math.cos(cam.yaw)];
+ cam.x=clamp(cam.x+(-dx*right[0]+dy*forward[0])*unit,-10,S+10);cam.z=clamp(cam.z+(-dx*right[1]+dy*forward[1])*unit,-10,S+10);
+}
+function touchGesture(){const [a,b]=[...touches.values()];return{x:(a[0]+b[0])/2,y:(a[1]+b[1])/2,d:Math.hypot(a[0]-b[0],a[1]-b[1]),angle:Math.atan2(b[1]-a[1],b[0]-a[0])};}
 canvas.addEventListener('pointerdown',e=>{
+ if(!inGame)return;
  if(e.pointerType==='touch'){
-  touches.set(e.pointerId,[e.clientX,e.clientY]);canvas.setPointerCapture(e.pointerId);
-  if(touches.size>=2){painting=false;const [a,b]=[...touches.values()];gesture={x:(a[0]+b[0])/2,y:(a[1]+b[1])/2,d:Math.hypot(a[0]-b[0],a[1]-b[1])};return;}
+  mouse=[e.clientX,e.clientY];touches.set(e.pointerId,mouse);canvas.setPointerCapture(e.pointerId);
+  if(touches.size>=2){painting=false;pendingTouch=null;touchBlocked=true;gesture=touchGesture();hover=null;return;}
+  if(touchBlocked)return;
+  touchStarted=performance.now();touchApplied=false;touchOrigin=mouse;lastRotate=mouse;
+  if(touchMode==='camera'&&!pingArmed){hover=null;pendingTouch=null;return;}
+  hover=rayPick(...mouse);pendingTouch=hover;flatTarget=hover?heightAt(hover.x,hover.z):0;
+  return;
  }
  mouse=[e.clientX,e.clientY];hover=rayPick(...mouse);lastRotate=mouse;
  if(e.button===0&&pingArmed){sendPing(hover);return;}
  if(e.button===2||e.button===1){rotating=true;painting=false;}else if(e.button===0){
   if(e.shiftKey){selectBuilding(nearestBuilding(hover||{x:-1,z:-1})?.id??null);return;}
-  if(mode==='build'){if(e.pointerType!=='touch')place(hover);else pendingTouch=hover;return;}
+  if(mode==='build'){place(hover);return;}
   painting=true;flatTarget=hover?heightAt(hover.x,hover.z):0;lastPaint=performance.now();paint();
  }
  canvas.setPointerCapture(e.pointerId);
 });
-let pendingTouch=null;
 canvas.addEventListener('pointermove',e=>{
- mouse=[e.clientX,e.clientY];
- if(touches.has(e.pointerId)){touches.set(e.pointerId,mouse);if(touches.size>=2&&gesture){pendingTouch=null;const [a,b]=[...touches.values()],x=(a[0]+b[0])/2,y=(a[1]+b[1])/2,d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.yaw-=(x-gesture.x)*.007;cam.pitch=clamp(cam.pitch+(y-gesture.y)*.005,.27,1.42);if(d>5)cam.dist=clamp(cam.dist*gesture.d/d,22,MAX_DISTANCE);gesture={x,y,d};hover=null;return;}}
+ if(!inGame)return;
+ const previous=touches.get(e.pointerId);mouse=[e.clientX,e.clientY];
+ if(previous){
+  touches.set(e.pointerId,mouse);
+  if(touches.size>=2&&gesture){const g=touchGesture();panBy(g.x-gesture.x,g.y-gesture.y);cam.yaw-=Math.atan2(Math.sin(g.angle-gesture.angle),Math.cos(g.angle-gesture.angle));if(g.d>5&&gesture.d>5)cam.dist=clamp(cam.dist*gesture.d/g.d,22,MAX_DISTANCE);gesture=g;hover=null;return;}
+  if(touchBlocked)return;
+  if(touchMode==='camera'&&!pingArmed){panBy(mouse[0]-previous[0],mouse[1]-previous[1]);hover=null;return;}
+  hover=rayPick(...mouse);pendingTouch=hover;return;
+ }
+ if(e.pointerType==='touch')return;
  if(rotating){cam.yaw-=(mouse[0]-lastRotate[0])*.008;cam.pitch=clamp(cam.pitch+(mouse[1]-lastRotate[1])*.007,.27,1.45);hover=null;}lastRotate=mouse;if(!rotating)hover=rayPick(...mouse);
 });
-function endPointer(e){if(e.type==='pointerup'&&e.pointerType==='touch'&&touches.size===1&&pendingTouch&&!gesture)place(pendingTouch);pendingTouch=null;touches.delete(e.pointerId);if(touches.size<2)gesture=null;painting=false;rotating=false;}
+function endPointer(e){
+ if(e.pointerType==='touch'){
+  if(!touches.has(e.pointerId))return;
+  if(e.type==='pointerup'&&touches.size===1&&!touchBlocked){
+   const p=rayPick(e.clientX,e.clientY)||pendingTouch,moved=touchOrigin?Math.hypot(e.clientX-touchOrigin[0],e.clientY-touchOrigin[1]):0;
+   if(pingArmed&&moved<18)sendPing(p);
+   else if(touchMode==='action'&&p){
+    if(mode==='build'&&moved<18)place(p);
+    else if(mode==='terrain'&&!touchApplied){hover=p;paint();}
+   }
+  }
+  touches.delete(e.pointerId);if(touches.size>=2)gesture=touchGesture();else gesture=null;
+  if(!touches.size){touchBlocked=false;touchOrigin=null;touchApplied=false;hover=null;}
+  pendingTouch=null;painting=false;return;
+ }
+ painting=false;rotating=false;
+}
 canvas.addEventListener('pointerup',endPointer);canvas.addEventListener('pointercancel',endPointer);canvas.addEventListener('lostpointercapture',endPointer);
-canvas.addEventListener('pointerleave',()=>{if(!painting&&!rotating){hover=null;write({type:'cursor',x:null,z:null,tool:mode==='terrain'?selected:selectedBuild});}});
-canvas.addEventListener('wheel',e=>{e.preventDefault();cam.dist=clamp(cam.dist*Math.exp(e.deltaY*.0012),22,MAX_DISTANCE);},{passive:false});
-window.addEventListener('keydown',e=>{if(document.querySelector('dialog[open]')||['INPUT','TEXTAREA'].includes(e.target.tagName))return;let k=e.key.toLowerCase();if(k==='q'){if(hover)sendPing(hover);else armPing();e.preventDefault();return;}if(k==='b'){showMode(mode==='build'?'terrain':'build');return;}if(k==='i'){chooseBuild('inspect');return;}if(k.length===1&&'123456'.includes(k)){chooseTerrain(terrainTools[Number(k)-1][0]);return;}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){keys.add(k);e.preventDefault();}});
-window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));window.addEventListener('blur',()=>{painting=false;rotating=false;keys.clear();touches.clear();gesture=null;pendingTouch=null;});
+canvas.addEventListener('pointerleave',()=>{if(!painting&&!rotating&&!touches.size){hover=null;write({type:'cursor',x:null,z:null,tool:mode==='terrain'?selected:selectedBuild});}});
+canvas.addEventListener('wheel',e=>{if(!inGame)return;e.preventDefault();cam.dist=clamp(cam.dist*Math.exp(e.deltaY*.0012),22,MAX_DISTANCE);},{passive:false});
+window.addEventListener('keydown',e=>{if(!inGame||document.querySelector('dialog[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;let k=e.key.toLowerCase();if(k==='q'){if(hover)sendPing(hover);else armPing();e.preventDefault();return;}if(k==='b'){showMode(mode==='build'?'terrain':'build');return;}if(k==='i'){chooseBuild('inspect');return;}if(k.length===1&&'123456'.includes(k)){chooseTerrain(terrainTools[Number(k)-1][0]);return;}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){keys.add(k);e.preventDefault();}});
+window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));window.addEventListener('blur',resetInteraction);
 function pathStrip(arr,a,b,col,width=.065,dotted=false){
  const len=distance(a,b);if(len<.1)return;const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len,n=Math.ceil(len/.8);
  for(let i=0;i<n;i++){if(dotted&&i%2)continue;const P=(k,side)=>{const x=a.x+dx*len*k/n-dz*side,z=a.z+dz*len*k/n+dx*side;return [x,heightAt(x,z,true)+.12,z]};quad(arr,P(i,-width),P(i,width),P(i+1,width),P(i+1,-width),col,false);}
@@ -703,10 +818,12 @@ function effectMesh(now){
  upload('effects',a);
 }
 function render(now){
+ if(!inGame){lastFrame=now;requestAnimationFrame(render);return;}
  resize();const dt=Math.min(.05,(now-lastFrame)/1000||.016);lastFrame=now;
  const f=[-Math.sin(cam.yaw),-Math.cos(cam.yaw)],r=[Math.cos(cam.yaw),-Math.sin(cam.yaw)],sp=dt*cam.dist*.45;
  const forward=Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown')),right=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
  cam.x=clamp(cam.x+(f[0]*forward+r[0]*right)*sp,-10,S+10);cam.z=clamp(cam.z+(f[1]*forward+r[1]*right)*sp,-10,S+10);camera();
+ if(touches.size===1&&!touchBlocked&&touchMode==='action'&&!pingArmed&&mode==='terrain'&&!touchApplied&&now-touchStarted>=145){painting=true;touchApplied=true;lastPaint=now-83;}
  if(painting&&!rotating){hover=rayPick(...mouse);if(now-lastPaint>82){paint();lastPaint=now}}
  if(hover&&now-lastCursor>120){write({type:'cursor',x:hover.x,z:hover.z,tool:mode==='terrain'?selected:selectedBuild});lastCursor=now;}
  const sky=climate(dt);gl.clearColor(...sky.sky,1);gl.uniform3fv(uLight,new Float32Array(sky.light));gl.uniform3fv(uFog,new Float32Array(sky.sky));gl.uniform1f(uNight,sky.night);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.disable(gl.BLEND);gl.depthMask(true);
@@ -743,5 +860,6 @@ function render(now){
  }
  requestAnimationFrame(render);
 }
-connect();requestAnimationFrame(render);
+$('lobbyName').value=name;$('lobbyCode').value=cleanCode(pageParams.get('room')||safeStore.get('terraformLastRoom:'+profile)||'');
+setTouchMode('camera');refreshRooms();setTimeout(pollRooms,6000);requestAnimationFrame(render);
 })();

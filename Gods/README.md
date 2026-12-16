@@ -1,13 +1,29 @@
-# Terraform Gods – Civilization (v1.9)
+# Terraform Gods – Civilization (v2.0)
 
 Originální kooperativní low-poly 3D budovatelský sandbox. Hra zůstává bez předpřipravených misí a scénářů. Každý hráč buduje vlastní civilizaci na jednom společném živém ostrově. Hráči upravují společnou krajinu, obchodují a usilují o prosperitu celého ostrova.
 
 ## Spuštění
 - Nainstalujte Node.js 18 nebo novější.
 - Rozbalte celý ZIP do jedné složky. Ve Windows spusťte `START.bat`, alternativně `npm start` nebo `node server.js`.
-- Otevřete `http://localhost:3000`.
+- Otevřete `http://localhost:3000`. Zobrazí se úvodní menu.
 - Další hráči na lokální síti otevřou `http://IP-ADRESA-SERVERU:3000`. Zvolí stejný kód místnosti. Pro hru přes internet je třeba Node.js server dostupný přes internet, například na vlastním hostingu. Server naslouchá na všech síťových rozhraních; pro soukromé hraní používejte LAN nebo důvěryhodný hosting.
 - Žádné npm závislosti ani externí grafické knihovny, potřeba pouze prohlížeč s WebGL.
+
+## Hlavní menu a místnosti
+- Před vstupem do hry se zobrazí seznam aktivních i uložených místností včetně počtu připojených hráčů (nejvýše 12 připojení v jedné místnosti).
+- Zadej jméno a vyber existující místnost ze seznamu, nebo napiš její kód a zvol **Připojit se**.
+- **Vytvořit svět** založí nezávislou místnost podle kódu. Prázdný kód vytvoří náhodný kód, již existující kód nelze přepsat. Kódy používají 1 až 18 znaků A–Z, 0–9 nebo pomlčku.
+- Zakladatel je správcem místnosti. Každý svět má vlastní terén, vodu, civilizace, obchod i nastavení. Seznam se obnovuje po 6 sekundách; k dispozici je i ruční obnovení. Zobrazí se nejvýše 100 místností, ostatní lze vyhledat zadáním kódu.
+- Ve hře klepni na kód místnosti v horní liště a vyber **Hlavní menu / změnit místnost**. Odchod odpojí hráče, ale jeho civilizaci nevymaže. Po návratu do stejné místnosti ze stejného profilu pokračuješ.
+- **Kopírovat pozvánku** vytvoří odkaz na stejný server s předvyplněným kódem místnosti. Všichni hráči musí používat stejnou adresu serveru. Místnosti jsou dostupné ostatním hráčům na serveru, nejde o místnosti chráněné heslem.
+
+## Mobilní ovládání
+Mobilní rozhraní se aktivuje na malém displeji nebo zařízení s primárním dotykovým ovládáním. Horní ukazatele jsou kompaktní. Dolní lišta obsahuje:
+- **Kamera / Nástroj:** v režimu Kamera pohybuj světem jedním prstem, v režimu Nástroj klepni pro akci. Dva prsty fungují pro posun, zoom a otočení v obou režimech. Při vícedotykovém gestu se zruší rozpracované umísťování stavby.
+- **Nástroje:** otevře přehled terénu a staveb. Vybráním nástroje se přehled zavře a automaticky aktivuje režim Nástroj. Klepnutí provede jednorázovou úpravu, podržení upravuje terén souvisle. Stavby umísťuj krátkým klepnutím. Poloměr a sílu upravíš v panelu Nástroje.
+- **Osady:** otevře minimapu, seznam osad, civilizace i detail označené budovy. Přes nástroj Prohlédnout klepni na budovu. Tlačítka −, + a ↶ mění zoom a otáčejí kameru.
+- Obchod, pozvánka, zvuky a nápověda jsou v horní liště. Hra má přizpůsobení vykreslovacího rozlišení pro šetření mobilního výkonu.
+- Na počítači zůstává původní ovládání myší a klávesnicí.
 
 ## Rozšířená krajina
 Nové světy mají rozměr 108 × 108 m (o čtyři metry na každé straně méně než ve v1.8). Zachovávají větší pevninu s mírnějšími svahy a šest pramenů. Kamera, minimapa i rychlost tsunami odpovídají aktuálnímu rozměru. U světů z v1.8 se oříznou pouze dva metry z každého okraje mapy; vnitřní terén, voda, stavby a civilizace zůstávají zachovány. Starší světy o rozměru 96 × 96 m se vycentrují a obklopí dodatečným oceánem. Před aktualizací zálohuj složku saves.
@@ -80,13 +96,13 @@ Větrné elektrárny mají o 40 % a solární elektrárny o 50 % nižší výkon
 ## Ovládání
 - **Terén**: zdvihnutí, snížení, vyhlazení, srovnání, přidání a odebrání vody. Klávesy 1–6, regulace síly a poloměru štětce.
 - **Stavby**: osada a jedenáct typů infrastruktury. Klikněte pro umístění; nástroj Prohlédnout nebo Shift+klik zobrazí detail, Zbourat stavbu odstraní.
-- Levá myš/dotyk: akce. Pravá či prostřední myš: otáčení. Kolečko: zoom. Dva prsty: kamera na dotykové obrazovce. WASD nebo šipky: pohyb.
+- Levá myš: akce. Pravá či prostřední myš: otáčení. Kolečko: zoom. WASD nebo šipky: pohyb. Na dotykové obrazovce použij režimy Kamera a Nástroj popsané výše.
 - B: přepnout Terén/Stavby. I: detail stavby. Q: označit místo spoluhráčům.
 - Kliknutí na minimapu nebo na osadu zaměří kameru.
 - Nový ostrov může vytvořit pouze zakladatel místnosti. Vytvoří jiný procedurální terén, vymaže stavby a obnoví počáteční manu a vývoj všech civilizací; jejich identity zůstanou.
 
 ## Ukládání
-Server ukládá terén, vodu, stavby, čas, populaci a zásoby každé místnosti do složky `saves` přibližně po 10 sekundách, při odchodu posledního hráče a řádném vypnutí serveru. Po opětném spuštění stejného kódu místnosti se svět obnoví. Prázdné místnosti se nesimulují. Verze 1.9 ukládá stav do formátu v8 (mapa 109 × 109 bodů, včetně pozic pramenů), včetně vlastnictví staveb, civilizací, many, odemknutého vývoje, nabídek obchodu, nastavení pohrom, rozpracovaných přírodních událostí, lávy a ztuhlého povrchu. Načítá i uložené světy v3–v7; u světů bez vlastnických údajů převezme existující stavby první připojený hráč jako zakladatel místnosti. U existujících civilizací zachovává vlastníky, jejich pokrok a nabídky obchodu. Starší formáty než v3 nejsou kompatibilní. Při načtení staršího světa se příští nenastalá pohroma plánuje podle nového časování a proudění se automaticky aktivuje. Složku saves zálohujte, pokud chcete ostrov zachovat. Reset přepíše uložený stav.
+Server ukládá terén, vodu, stavby, čas, populaci a zásoby každé místnosti do složky `saves` přibližně po 10 sekundách, při odchodu posledního hráče a řádném vypnutí serveru. Po opětném spuštění stejného kódu místnosti se svět obnoví. Prázdné místnosti se nesimulují. Verze 2.0 zachovává ukládání ve formátu v8 (mapa 109 × 109 bodů, včetně pozic pramenů), včetně vlastnictví staveb, civilizací, many, odemknutého vývoje, nabídek obchodu, nastavení pohrom, rozpracovaných přírodních událostí, lávy a ztuhlého povrchu. Načítá i uložené světy v3–v7; u světů bez vlastnických údajů převezme existující stavby první připojený hráč jako zakladatel místnosti. U existujících civilizací zachovává vlastníky, jejich pokrok a nabídky obchodu. Starší formáty než v3 nejsou kompatibilní. Při načtení staršího světa se příští nenastalá pohroma plánuje podle nového časování a proudění se automaticky aktivuje. Složku saves zálohujte, pokud chcete ostrov zachovat. Reset přepíše uložený stav.
 
 ## Testy
 `npm test`: fyzika vody, stavba, spotřeba a výroba zdrojů, růst a úpadek populace, hydroelektrárna, záplavy, den/noc, všechny čtyři pohromy včetně reakce na hráz a chlazení lávy, synchronizace více klientů, izolované zásobovací sítě, vývoj, mana, výměna zásob, ochrana vlastnictví, uložení a smoke test klientského JS s imitací DOM/WebGL.

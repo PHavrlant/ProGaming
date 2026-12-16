@@ -35,14 +35,27 @@ function loadWorld(key){
 function saveRoom(room){
  try{fs.mkdirSync(SAVE_DIR,{recursive:true});const w=room.world,f=fileFor(room.name);
   const data={version:8,n:N,seed:w.seed,h:pack(w.h),w:pack(w.w),springs:w.springs,buildings:w.buildings,nextId:w.nextId,dayTime:w.dayTime,simTime:w.simTime,peakPopulation:w.peakPopulation,rain:false,flow:true,disasters:D.save(w),kingdoms:K.save(w)};
-  fs.writeFileSync(f+'.tmp',JSON.stringify(data));fs.renameSync(f+'.tmp',f);
- }catch(e){console.warn('Save failed in room '+room.name+': '+e.message)}
+  fs.writeFileSync(f+'.tmp',JSON.stringify(data));fs.renameSync(f+'.tmp',f);return true;
+ }catch(e){console.warn('Save failed in room '+room.name+': '+e.message);return false;}
 }
 function getRoom(key){
  if(!rooms.has(key)){
   if(rooms.size>=25){const empty=[...rooms].find(([,r])=>!r.players.size);if(empty){saveRoom(empty[1]);rooms.delete(empty[0]);}else return null;}
   rooms.set(key,{name:key,world:loadWorld(key),players:new Map(),pings:[],last:Date.now(),dirty:false});
  }return rooms.get(key);
+}
+const ROOM_CAPACITY=12;
+const validCode=code=>typeof code==='string'&&/^[A-Z0-9-]{1,18}$/.test(code);
+const existsRoom=code=>rooms.has(code)||fs.existsSync(fileFor(code));
+function roomInfo(code){
+ const r=rooms.get(code),players=r?.players.size||0;
+ return {code,players,capacity:ROOM_CAPACITY,full:players>=ROOM_CAPACITY,saved:fs.existsSync(fileFor(code))};
+}
+function roomDirectory(){
+ const codes=new Set(rooms.keys());
+ try{for(const entry of fs.readdirSync(SAVE_DIR,{withFileTypes:true})){if(entry.isFile()&&entry.name.endsWith('.json')){const code=entry.name.slice(0,-5);if(validCode(code))codes.add(code);}}}catch(e){if(e.code!=='ENOENT')console.warn('Room list: '+e.message);}
+ const list=[...codes].map(roomInfo).sort((a,b)=>b.players-a.players||a.code.localeCompare(b.code));
+ return {rooms:list.slice(0,100),total:list.length};
 }
 function cleanName(s){return String(s||'Stvořitel').replace(/[\x00-\x1f<>]/g,'').trim().slice(0,22)||'Stvořitel'}
 function send(res,status,obj){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))}
@@ -52,8 +65,30 @@ const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/a
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
 const server=http.createServer((req,res)=>{
  let url;try{url=new URL(req.url,'http://localhost')}catch{return send(res,400,{error:'Bad request'})}
+ if(req.method==='GET'&&url.pathname==='/rooms'){
+  if(url.searchParams.has('code')){const code=url.searchParams.get('code').trim().toUpperCase();
+   if(!validCode(code))return send(res,400,{ok:false,error:'Neplatný kód místnosti.'});
+   if(!existsRoom(code))return send(res,404,{ok:false,error:'Místnost neexistuje. Můžeš ji vytvořit.'});
+   return send(res,200,{ok:true,room:roomInfo(code)});
+  }
+  return send(res,200,{ok:true,...roomDirectory()});
+ }
+ if(req.method==='POST'&&url.pathname==='/rooms'){
+  let data='',tooBig=false;req.on('data',c=>{data+=c;if(data.length>4096){tooBig=true;req.destroy();}});
+  req.on('end',()=>{if(tooBig)return;let a;try{a=JSON.parse(data)}catch{return send(res,400,{ok:false,error:'Neplatný požadavek.'});}
+   if(!a||typeof a!=='object'||typeof a.token!=='string'||!/^[a-f0-9]{32,64}$/i.test(a.token))return send(res,400,{ok:false,error:'Neplatný profil hráče.'});
+   let code=String(a.code||'').trim().toUpperCase();
+   if(code&&!validCode(code))return send(res,400,{ok:false,error:'Kód musí obsahovat 1–18 znaků A–Z, 0–9 nebo pomlčku.'});
+   if(!code){do{code='WORLD-'+crypto.randomBytes(3).toString('hex').toUpperCase();}while(existsRoom(code));}
+   if(existsRoom(code))return send(res,409,{ok:false,error:'Tato místnost už existuje. Připoj se nebo použij jiný kód.'});
+   const r=getRoom(code);if(!r)return send(res,503,{ok:false,error:'Server má příliš mnoho aktivních místností.'});
+   const claimed=K.claim(r.world,a.token,a.name);if(!claimed.ok){rooms.delete(code);return send(res,409,claimed);}
+   if(!saveRoom(r)){rooms.delete(code);return send(res,500,{ok:false,error:'Nový svět se nepodařilo uložit.'});}
+   return send(res,201,{ok:true,room:roomInfo(code)});
+  });return;
+ }
  if(req.method==='GET'&&url.pathname==='/events'){
-  const key=roomKey(url.searchParams.get('room')),room=getRoom(key);if(!room)return send(res,503,{error:'Too many rooms'});if(room.players.size>=12)return send(res,503,{error:'Room full'});
+  const key=roomKey(url.searchParams.get('room'));if(url.searchParams.get('existing')==='1'&&!existsRoom(key))return send(res,404,{ok:false,error:'Místnost neexistuje.'});const room=getRoom(key);if(!room)return send(res,503,{error:'Too many rooms'});if(room.players.size>=ROOM_CAPACITY)return send(res,503,{error:'Room full'});
   const claim=K.claim(room.world,url.searchParams.get('token'),url.searchParams.get('name'));if(!claim.ok)return send(res,503,claim);
   const k=claim.kingdom,id=crypto.randomUUID(),player={id,auth:crypto.randomBytes(24).toString('hex'),kingdomId:k.id,name:k.name,color:k.color,x:null,z:null,tool:'raise',lastBrush:0,lastCursor:0,lastBuild:0,lastPing:0,lastTrade:0,res};
   for(const q of room.players.values())if(q.kingdomId===k.id)q.name=k.name;room.dirty=true;

@@ -37,6 +37,16 @@ async function action(p,room,a,status=200){const r=await fetch(base+'/action',{m
 (async()=>{
  try{
  await new Promise((resolve,reject)=>{child.stdout.once('data',resolve);child.once('error',reject);child.once('exit',c=>reject(Error('server exit '+c)));});
+ const roomCall=async(url,opt,status=200)=>{const response=await fetch(base+url,opt);const data=await response.json();assert.equal(response.status,status,JSON.stringify(data));return data;};
+ const roomList=await roomCall('/rooms');assert.ok(roomList.rooms.some(r=>r.code==='TEST'&&r.players===0&&r.saved));
+ await roomCall('/rooms?code=MISSING',undefined,404);await roomCall('/events?room=MISSING&existing=1',undefined,404);
+ const creatorToken='9'.repeat(48),createRoom=(code,status)=>roomCall('/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,token:creatorToken,name:'Creator'})},status);
+ await createRoom('bad code!',400);const created=await createRoom('NEW-WORLD',201);assert.equal(created.room.code,'NEW-WORLD');assert.equal(created.room.players,0);assert.equal(created.room.saved,true);
+ await createRoom('NEW-WORLD',409);const randomRoom=await createRoom('',201);assert.match(randomRoom.room.code,/^WORLD-[A-F0-9]{6}$/);
+ const guest=await player('NEW-WORLD','Guest'),owner=await player('NEW-WORLD','Creator',creatorToken);
+ await until(()=>owner.state.players.length===2);assert.equal(owner.state.strategy.host,owner.kingdomId);assert.notEqual(guest.kingdomId,owner.kingdomId);
+ const online=await roomCall('/rooms?code=NEW-WORLD');assert.equal(online.room.players,2);assert.equal(online.room.capacity,12);
+ const directory=await roomCall('/rooms');assert.equal(directory.rooms[0].code,'NEW-WORLD');
  const previous=await player('LEGACY','Legacy Alpha',tokenA);
  assert.equal(previous.kingdomId,ka.id);assert.equal(previous.state.n,N);
  const orig=previous.state.civil.buildings.find(b=>b.id===oldA.id);
@@ -124,6 +134,6 @@ async function action(p,room,a,status=200){const r=await fetch(base+'/action',{m
  const saved=JSON.parse(fs.readFileSync(path.join(saveDir,'TEST.json'),'utf8'));assert.equal(saved.n,N);assert.equal(saved.buildings[0].id,retained.buildingId);assert.ok(saved.h&&saved.w);assert.equal(saved.disasters.enabled,false);assert.equal(saved.flow,true);assert.equal(saved.version,8);assert.equal(saved.buildings[0].owner,a.kingdomId);assert.equal(saved.kingdoms.kingdoms.length,2);assert.ok(!JSON.stringify(saved).includes(a.token));await until(()=>{try{return JSON.parse(fs.readFileSync(path.join(saveDir,'HAZARD.json'),'utf8')).disasters.cells.some(p=>p[1]>0)}catch{return false}});
  await until(()=>{try{const m=JSON.parse(fs.readFileSync(path.join(saveDir,'LEGACY.json'),'utf8'));return m.version===8&&m.n===N&&m.springs[0].x===31+LEGACY_OFFSET&&m.buildings[0].x===30+LEGACY_OFFSET;}catch{return false}});
  await until(()=>{try{const m=JSON.parse(fs.readFileSync(path.join(saveDir,'LARGE.json'),'utf8'));return m.version===8&&m.n===N&&m.buildings[0].x===28;}catch{return false}});
- console.log('PASS: cropped and old-size world migration, independent rooms, shared terrain/water, persistent identities, distinct owners and networks, authorization, atomic barter, construction, settlement population, rename, always-on flow, shared hazard setting, cooperation pings, demolition, reset, shared disasters and persistent autosave.');
+ console.log('PASS: room directory, create, unique codes, listing, host ownership, cropped and old-size world migration, independent rooms, shared terrain/water, persistent identities, distinct owners and networks, authorization, atomic barter, construction, settlement population, rename, always-on flow, shared hazard setting, cooperation pings, demolition, reset, shared disasters and persistent autosave.');
  } finally {for(const c of aborts)c.abort();child.kill();await new Promise(r=>child.once('exit',r));fs.rmSync(saveDir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
