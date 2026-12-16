@@ -1,0 +1,13 @@
+{
+  "name": "terraform-gods",
+  "version": "1.5.0",
+  "private": true,
+  "description": "Cooperative 3D terrain and civilization sandbox",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js && node test-civilization.js && node test-disasters.js && node test-multiplayer.js && node test-client.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

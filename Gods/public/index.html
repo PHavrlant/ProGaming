@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Terraform Gods · Civilization</title><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<canvas id="scene" aria-label="Interaktivní 3D svět"></canvas><div id="weather" aria-hidden="true"></div>
+<header><div class="brand"><div class="logo">◈</div><div><h1>TERRAFORM<span> GODS</span></h1><p>CIVILIZATION · V1.5</p></div></div><div class="topright"><div class="connection"><i id="dot"></i><span id="status">Připojuji…</span></div><button id="roomBtn" class="outline" title="Místnost, pozvánka a nastavení pohrom">⌘ <span id="roomName">ISLAND</span> ▾</button><button id="helpBtn" class="square" title="Ovládání">?</button></div></header>
+<section class="overview panel" aria-label="Civilizace">
+ <div class="overviewHead"><div><h2 id="civilTitle">Neobydlený ostrov</h2><p id="civilSub">Založte první osadu</p></div><div class="clock" id="dayTime">—</div></div>
+ <div class="overviewStats">
+  <div class="populationStat"><span>Obyvatelé</span><strong id="population">0</strong><small id="popTrend">0 osad</small></div>
+  <div class="resource"><span><i class="waterDot"></i> Voda</span><strong id="waterNet">0,0</strong><small id="waterStock">0 / s</small></div>
+  <div class="resource"><span><i class="foodDot"></i> Jídlo</span><strong id="foodNet">0,0</strong><small id="foodStock">0 / s</small></div>
+  <div class="resource"><span><i class="energyDot"></i> Energie</span><strong id="energyNet">0,0</strong><small id="energyStock">0 / s</small></div>
+ </div>
+ <div class="milestone"><span id="milestoneText">Další milník: 25 obyvatel</span><div class="meter"><i id="milestoneFill"></i></div></div>
+ <div id="disasterNotice" class="disasterNotice" hidden role="status"><div id="disasterIcon" class="disasterIcon"></div><div class="disasterCopy"><strong id="disasterTitle"></strong><p id="disasterText"></p></div><div class="disasterRight"><b id="disasterTime"></b><button id="disasterFocus" type="button" class="miniButton" title="Zaměřit pohromu">⌖</button></div></div>
+</section>
+<aside class="tools panel">
+ <div class="tabbar"><button id="terrainTab" class="active">Terén</button><button id="buildTab">Stavby</button></div>
+ <div id="terrainTools"><div class="toolsGrid" id="toolList"></div><div class="line"></div><div class="rangeRow"><label for="radius">Poloměr</label><strong id="radiusVal">4 m</strong></div><input id="radius" type="range" min="1.5" max="12" step=".5" value="4"><div class="rangeRow"><label for="power">Síla</label><strong id="powerVal">100 %</strong></div><input id="power" type="range" min=".2" max="2" step=".1" value="1"></div>
+ <div id="buildTools" hidden><div id="buildList" class="toolsGrid"></div><div class="line"></div><div class="toolsGrid"><button class="tool" data-build="inspect" id="inspectBtn"><span class="toolIcon">⌖</span><small>Prohlédnout</small></button><button class="tool dangerTool" data-build="demolish" id="demolishBtn"><span class="toolIcon">×</span><small>Zbourat</small></button></div></div>
+ <p id="toolInfo" class="toolInfo"></p><div id="buildHint" class="buildHint" hidden>Klikni na terén pro umístění. Stavby do 15 m tvoří síť; zásobovací centrum ji prodlouží na 25 m.</div>
+</aside>
+<aside class="world panel">
+ <div class="panelTitle"><div><h2>Ostrov</h2><p>96 × 96 m</p></div><span class="live">● LIVE</span></div>
+ <div class="mini"><canvas id="map" width="192" height="192" aria-label="Minimapa"></canvas><div class="north">N</div></div>
+ <div class="line"></div>
+ <div id="inspector" hidden><div class="detailHeading"><h3 id="detailName"></h3><button id="closeDetail" class="miniButton" title="Zavřít">×</button></div><p id="detailStatus"></p><div id="detailRows"></div><div class="detailActions"><button id="focusDetail" class="textButton">Zaměřit</button><button id="renameDetail" class="textButton">Přejmenovat</button><button id="removeDetail" class="textButton dangerText">Zbourat</button></div><div class="line"></div></div>
+ <div class="listHeading"><h3>Osady</h3><b id="townCount">0</b></div><div id="towns" class="towns"></div><p id="emptyTowns" class="empty">Postav osadu a zajisti jí vodu, jídlo a energii.</p>
+ <div class="line"></div><div class="playersTitle"><span>Hráči</span><b id="count">0</b></div><div id="players"></div><button id="reset" class="reset">↺ Nový ostrov</button>
+</aside>
+<div id="cursorLabel" hidden></div><div id="remoteLabels"></div><div id="siteLabels"></div>
+<div class="bottom"><div class="hint"><b>Myš</b> Tvarování / stavba · <b>Pravé tlačítko</b> Otočení · <b>Kolečko</b> Zoom · <b>WASD</b> Posun · <b>B</b> Stavby</div><div class="bottomActions"><button id="networkBtn" class="outline active" title="Zobrazovat zásobovací síť">⌗ Síť</button><button id="pingBtn" class="outline" title="Označit místo spoluhráčům (Q)">⚑ Signál</button><button id="cameraBtn" class="outline">⌖ Vystředit</button></div></div>
+<div id="toast" role="status"></div>
+<dialog id="roomDialog"><form method="dialog"><div class="dialogHead"><h2>Společný svět</h2><button class="square" value="cancel">×</button></div><label for="nameIn">Jméno hráče</label><input id="nameIn" maxlength="22" placeholder="Stvořitel"><button id="saveName" type="button" class="primary">Uložit jméno</button><div class="line"></div><label for="roomIn">Kód místnosti</label><input id="roomIn" maxlength="18" placeholder="ISLAND"><div class="dialogButtons"><button id="join" type="button" class="primary">Připojit</button><button id="newRoom" type="button" class="outline">Nový svět</button></div><button id="invite" type="button" class="outline wide">Kopírovat pozvánku</button><div class="line"></div><button id="disastersToggle" type="button" class="toggle active disasterSetting" role="switch" aria-checked="true" disabled><span>Přírodní pohromy</span><b id="disastersState">Zapnuto</b><i></i></button><p class="sub settingHelp">Platí pro všechny hráče v místnosti. Pohromy jsou vzácné. Vypnutí zastaví nové i právě probíhající události; rozlitá voda a láva zůstanou v krajině.</p><p class="sub">Svět se automaticky ukládá na server. Přátelé použijí stejnou adresu serveru a kód místnosti.</p></form></dialog>
+<dialog id="helpDialog"><form method="dialog"><div class="dialogHead"><h2>Buduj civilizaci</h2><button class="square" value="cancel">×</button></div><dl><dt>Začni osadou</dt><dd>V záložce Stavby umísti osadu. Má 8 obyvatel a malé počáteční zásoby. Rovný prostor kolem ní umožňuje stavět nové domy.</dd><dt>Voda, jídlo, energie</dt><dd>Postav vodárnu u vody, pole na rovině nebo rybářství u hlubší vody, a větrnou, solární či vodní elektrárnu. Vodárna potřebuje elektřinu, pole vodu. Stavby v dosahu 15 m tvoří společnou síť. Zásobovací centrum prodlouží spojení na 25 m.</dd><dt>Růst a úpadek</dt><dd>Pokud má osada dlouhodobý přebytek všech zdrojů, roste a staví domy. Při nedostatku, povodni nebo nedostatku prostoru počet obyvatel klesá. Klikni na osadu v pravém panelu pro detail.</dd><dt>Vodní elektrárna</dt><dd>Umísti ji do tekoucí vody, ideálně v korytě pod pramenem. Stojatá voda energii nevyrábí. Podle protékající vody se otáčí kolo a mění výkon.</dd><dt>Den, noc a pohromy</dt><dd>Celý den trvá přibližně 140 sekund. V noci svítí zásobené osady, solární elektrárny zastavují výrobu. Vzácně přijde slabý déšť, sucho, sopečná erupce nebo tsunami. Pohromy lze vypnout v nabídce Společný svět. Proudění vody je stále aktivní. Při suchu slábnou prameny, vysychají nádrže a pole potřebují více vody. Varování ukazuje čas do příchodu pohromy. Vyšší hráze mohou zpomalit vlnu; lávu lze odvést korytem a ochladit vodou.</dd><dt>Ovládání</dt><dd>Levé tlačítko / dotyk: nástroj. Pravé tlačítko / dva prsty: kamera. Kolečko: zoom. WASD nebo šipky: pohyb. 1–6: terénní nástroje. B: stavby. I: prohlédnout. Q: signál týmu.</dd></dl><button class="primary wide" value="close">Rozumím</button></form></dialog>
+<dialog id="renameDialog"><form method="dialog"><div class="dialogHead"><h2>Přejmenovat osadu</h2><button class="square" value="cancel">×</button></div><label for="townName">Název</label><input id="townName" maxlength="22"><button type="button" id="renameSave" class="primary wide">Uložit</button></form></dialog>
+<div id="loading"><div class="loadMark">◈</div><h2>Vytvářím svět…</h2><p>Čekám na server</p></div>
+<script src="/app.js"></script>
+</body></html>

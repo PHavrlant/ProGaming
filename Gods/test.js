@@ -1,0 +1,17 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {N,idx,makeWorld,brush,step,pack}=require('./world');
+const total=w=>Array.from(w.w).reduce((a,b)=>a+b,0);
+const w=makeWorld();assert.equal(w.h.length,N*N);assert.ok(w.h.some(h=>h>5));assert.ok(total(w)>0);
+const center=idx(32,32),original=w.h[center];
+brush(w,{tool:'raise',x:32,z:32,radius:3,power:1});assert.ok(w.h[center]>original);
+brush(w,{tool:'lower',x:32,z:32,radius:3,power:1});assert.ok(Math.abs(w.h[center]-original)<1e-5);
+const v=total(w);brush(w,{tool:'water',x:32,z:32,radius:3,power:1});assert.ok(total(w)>v);
+const after=total(w);for(let i=0;i<40;i++)step(w);assert.ok(Math.abs(total(w)-after)<.025,'volume conserved');assert.ok(w.w.every(d=>d>=0&&Number.isFinite(d)));
+const flat=makeWorld();flat.h.fill(4);flat.w.fill(0);flat.h[idx(20,20)]=1;flat.h[idx(21,20)]=0;flat.w[idx(20,20)]=2;flat.flow=false;step(flat);assert.equal(flat.flow,true);assert.ok(flat.w[idx(21,20)]>0,'water travels downhill');
+const barrier=makeWorld();barrier.h.fill(10);barrier.w.fill(0);barrier.h[idx(20,20)]=0;barrier.h[idx(22,20)]=0;barrier.w[idx(20,20)]=1;for(let i=0;i<50;i++)step(barrier);assert.equal(barrier.w[idx(22,20)],0,'dam blocks water below crest');
+const rain=total(w);w.weatherRain=true;step(w);assert.ok(total(w)>rain);w.weatherRain=false;
+const beforeDrain=total(w);brush(w,{tool:'drain',x:32,z:32,radius:7,power:2});assert.ok(total(w)<beforeDrain);
+assert.equal(Buffer.from(pack(w.h),'base64').length,N*N*2);
+assert.equal(brush(w,{tool:'invalid',x:0,z:0,radius:3,power:1}),false);
+console.log('PASS: terrain, water addition/drain, conservation, downhill flow, dam, rain, packing and invalid input.');
