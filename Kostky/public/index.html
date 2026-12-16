@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101e22">
+  <title>MiriDice — Kostková hra</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/rules.js"></script><script defer src="/app.js"></script>
+</head>
+<body>
+  <div class="landscape" aria-hidden="true">
+    <i class="sun"></i><div class="mountains far"></div><div class="mountains near"></div><div class="forest"></div><div class="grain"></div>
+  </div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="MiriDice">
+      <span class="game-logo" aria-hidden="true"><i></i><i></i></span>
+      <span>Miri<span class="accent">Dice</span></span>
+    </a>
+    <div class="top-actions">
+      <span id="connection"><i class="status-dot"></i><span>Připojování…</span></span>
+      <button class="icon-btn" id="sound" title="Zapnout či vypnout zvuk" aria-label="Zvuk" aria-pressed="true">♪</button>
+      <button class="subtle small" id="rulesBtn">Pravidla</button>
+    </div>
+  </header>
+  <main>
+    <section id="lobby" class="view">
+      <div class="lobby-heading"><h1>Lobby</h1><span>6 kostek · 1–6 hráčů</span></div>
+      <div class="lobby-layout">
+        <section class="panel lobby-panel">
+          <form id="profileForm"><label for="nickname">Přezdívka</label><input id="nickname" maxlength="22" placeholder="Např. Petr" autocomplete="nickname" required></form>
+          <div class="form-divider"></div>
+          <form id="createForm">
+            <h2>Nová hra</h2>
+            <input id="roomTitle" maxlength="22" placeholder="Název místnosti (volitelné)" aria-label="Název místnosti">
+            <label for="capacity">Počet hráčů</label>
+            <div id="capacity" class="capacity" role="group" aria-label="Počet hráčů">
+              <button type="button" data-cap="1">1</button><button type="button" data-cap="2" class="selected" aria-pressed="true">2</button><button type="button" data-cap="3">3</button><button type="button" data-cap="4">4</button><button type="button" data-cap="5">5</button><button type="button" data-cap="6">6</button>
+            </div>
+            <label class="check" for="privateRoom"><input type="checkbox" id="privateRoom"> Soukromá místnost</label>
+            <button type="submit" class="primary wide">Vytvořit místnost <span>↗</span></button>
+          </form>
+          <div class="form-divider"></div>
+          <form id="joinForm" class="inline join-inline"><input id="joinCode" maxlength="5" spellcheck="false" placeholder="Kód místnosti" aria-label="Kód místnosti" required><button class="subtle" type="submit">Připojit</button></form>
+        </section>
+        <section class="panel rooms-panel"><div class="section-head"><h2>Otevřené místnosti</h2><span class="room-counter" id="roomCount">0</span></div><div id="roomsList" class="rooms-list"></div></section>
+      </div>
+    </section>
+    <section id="waiting" class="view" hidden>
+      <div class="waiting-layout">
+        <div class="panel waiting-panel">
+          <button class="backlink leave">← Opustit místnost</button>
+          <h1 id="waitingTitle"></h1><p id="waitingDescription"></p>
+          <div class="invite"><div><label>Kód místnosti</label><strong id="waitingCode"></strong></div><button id="copyInvite" class="subtle">Kopírovat odkaz</button></div>
+          <div class="section-head"><h2>Hráči</h2><span id="waitingCount" class="room-counter"></span></div>
+          <div id="waitingPlayers" class="waiting-players"></div>
+          <button id="startGame" class="primary wide">Spustit hru <span>↗</span></button>
+          <p id="startHint" class="muted center"></p>
+        </div>
+
+      </div>
+    </section>
+    <section id="game" class="view" hidden>
+      <div class="game-title"><div><button class="backlink leave">← Lobby</button><h2 id="gameRoomTitle"></h2></div><div class="round-info"><span id="roundLabel">Kolo 1 / 19</span><div class="progress-track"><div id="roundBar"></div></div><small id="gameCode"></small></div></div>
+      <div class="game-layout">
+        <div class="game-left">
+          <div id="playersStrip" class="players-strip"></div>
+          <section class="table-panel panel">
+            <div class="turnline"><div class="turn-summary"><span id="turnAvatar" class="avatar"></span><div><h2 id="turnTitle">Tvůj tah</h2><p id="turnDesc">Hoď kostkami</p></div></div><div class="timer"><span id="timerLabel">2:00</span><div class="timer-track"><div id="timerFill"></div></div></div></div>
+            <div id="pauseNotice" class="pause-notice" role="status" hidden><span class="pause-symbol">Ⅱ</span><div><strong>Hra pozastavena</strong><small id="pauseMessage"></small></div></div>
+            <div class="table-scene"><div class="table-rim"><div class="table-felt"><div class="felt-mark" aria-hidden="true"><div>▲ ▲ ▲</div><span>MiriDice</span></div></div></div>
+              <div class="dice-grid" id="diceGrid"></div>
+            </div>
+            <div class="table-bottom">
+              <div class="roll-indicator"><span>Hody</span><div id="rollPips"></div><small id="rollHint"></small></div>
+              <button class="primary roll-button" id="rollButton">Hodit kostkami <span>↻</span></button>
+            </div>
+            <div id="lastAction" class="last-action"></div>
+          </section>
+          <section id="results" class="panel results" hidden></section>
+        </div>
+        <section class="panel score-panel">
+          <div class="score-scroll"><table id="scoreTable" aria-label="Bodovací karta"></table></div>
+          <div class="score-footer"><div><strong id="selectionName">Vyber kategorii</strong><span id="selectionPoints"></span></div><button id="scoreConfirm" class="primary" disabled>Zapsat</button></div>
+        </section>
+      </div>
+    </section>
+  </main>
+  <footer><span>MiriDice</span><span>v1.5</span></footer>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="rulesDialog"><div class="dialog-head"><h2>Jak hrát</h2><button class="icon-btn close-dialog" aria-label="Zavřít">×</button></div><div class="dialog-body">
+    <p>Hráči se střídají. V každém tahu hoď šesti kostkami až třikrát. Po prvním a druhém hodu kliknutím označ kostky, které chceš ponechat.</p>
+    <p>Po libovolném hodu si vyber jednu dosud nezapsanou kategorii. Získáš body podle kombinace, nebo můžeš zapsat nulu. Každou kategorii lze použít jen jednou. U skupiny Stejné kostky se počítá jen uvedený počet stejných kostek (při více možnostech nejvyšší součet); šest stejných dává 45 bodů. U kombinací 2×2, 2×3, 3×2, 3+2 a 4+2 se počítá pouze součet použitých kostek z různě hodnotových skupin.</p>
+    <p>Po 19 kolech vítězí nejvyšší součet zapsaných bodů. Na tah jsou 2 minuty; při vypršení času server zapíše nejvýhodnější volnou kategorii z aktuálního hodu (pokud jsi neházel, jednou hodí). Při odpojení hráče se hra i časomíra zastaví; pokračují po návratu všech hráčů.</p>
+    <div id="ruleCategories"></div>
+  </div><button class="primary wide close-dialog">Rozumím</button></dialog>
+</body>
+</html>
