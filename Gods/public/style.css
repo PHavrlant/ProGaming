@@ -98,3 +98,5 @@ body.drought #scene{filter:saturate(.7) sepia(.17)}
 button:disabled{opacity:.5;cursor:not-allowed}
 @media(max-width:850px){.progressGrid{gap:4px}.progressGrid .milestone,.progressGrid button{font-size:8px}.civRank small{font-size:8px}#buildList .tool{min-height:51px;padding:4px}#buildList .toolIcon{height:17px;font-size:17px}.toolPrice{font-size:8px}}
 @media(max-width:550px){.tradeButton{padding:7px 8px;font-size:15px}.tradeButton span{display:none}.tradeButton b{font-size:9px;padding:1px 4px}#roomBtn{max-width:108px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#buildList .tool{min-height:40px;padding:3px 1px;gap:1px}#buildList .toolIcon{font-size:15px;height:15px}.toolPrice{font-size:8px}.build-mode .bottom{bottom:212px}.progressGrid{gap:7px}.tradeRoute,.tradeResources{gap:7px}}
+
+.soundButton{font-size:16px;flex-shrink:0}.soundButton[aria-pressed="false"]{color:#93aaa1;background:#263a36;opacity:.8}.soundButton:disabled{opacity:.5;cursor:default}@media(max-width:550px){.topright{gap:4px}.topright .soundButton,.topright #helpBtn{width:30px;height:32px;font-size:15px}.topright #roomBtn{max-width:90px;padding:7px 5px}}

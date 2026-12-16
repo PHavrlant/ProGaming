@@ -1,7 +1,22 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {N,idx,makeWorld,brush,step,pack}=require('./world');
+const {N,SIZE,LEGACY_N,LEGACY_OFFSET,PREVIOUS_N,resizeSavedTerrain,expandLegacy,idx,makeWorld,brush,step,pack}=require('./world');
 const total=w=>Array.from(w.w).reduce((a,b)=>a+b,0);
+assert.equal(SIZE,108);assert.equal(N,109);
+for(const seed of [0,1,123,1000,8765,1820,883,90000,99999]){
+ const island=makeWorld(seed);const dry=island.h.reduce((s,h,i)=>s+(h>.05&&island.w[i]<.15),0);
+ assert.ok(dry>6900,'large start island: '+dry);assert.equal(island.springs.length,6);
+ for(let i=0;i<N;i++)for(const j of [idx(i,0),idx(i,SIZE),idx(0,i),idx(SIZE,i)])assert.ok(island.h[j]<0&&island.w[j]>0,'open sea on border');
+ for(const spring of island.springs)assert.ok(island.h[idx(spring.x,spring.z)]>0,'land spring');
+}
+const oldH=new Float32Array(LEGACY_N**2).fill(-2),oldW=new Float32Array(LEGACY_N**2).fill(2);
+oldH[25*LEGACY_N+30]=4;oldW[25*LEGACY_N+30]=.25;
+const migrated=expandLegacy(makeWorld(),oldH,oldW),migratedCell=idx(30+LEGACY_OFFSET,25+LEGACY_OFFSET);
+assert.equal(migrated.h[migratedCell],4);assert.equal(migrated.w[migratedCell],.25);assert.equal(migrated.h[0],-3.5);assert.equal(migrated.w[0],3.5);
+const largerH=new Float32Array(PREVIOUS_N**2).fill(-2),largerW=new Float32Array(PREVIOUS_N**2).fill(2);
+largerH[22*PREVIOUS_N+32]=5;largerW[22*PREVIOUS_N+32]=.3;
+const cropped=resizeSavedTerrain(makeWorld(),largerH,largerW,PREVIOUS_N);
+assert.equal(cropped.h[idx(30,20)],5);assert.ok(Math.abs(cropped.w[idx(30,20)]-.3)<1e-6);
 const w=makeWorld();assert.equal(w.h.length,N*N);assert.ok(w.h.some(h=>h>5));assert.ok(total(w)>0);
 const center=idx(32,32),original=w.h[center];
 brush(w,{tool:'raise',x:32,z:32,radius:3,power:1});assert.ok(w.h[center]>original);
@@ -14,4 +29,4 @@ const rain=total(w);w.weatherRain=true;step(w);assert.ok(total(w)>rain);w.weathe
 const beforeDrain=total(w);brush(w,{tool:'drain',x:32,z:32,radius:7,power:2});assert.ok(total(w)<beforeDrain);
 assert.equal(Buffer.from(pack(w.h),'base64').length,N*N*2);
 assert.equal(brush(w,{tool:'invalid',x:0,z:0,radius:3,power:1}),false);
-console.log('PASS: terrain, water addition/drain, conservation, downhill flow, dam, rain, packing and invalid input.');
+console.log('PASS: expanded island, ocean borders, six springs, legacy terrain migration, terrain, water addition/drain, conservation, downhill flow, dam, rain, packing and invalid input.');

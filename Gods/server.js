@@ -1,6 +1,6 @@
 'use strict';
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {N,SIZE,makeWorld,step,pack,unpack}=require('./world');
+const {N,SIZE,LEGACY_N,PREVIOUS_N,defaultSprings,resizeSavedTerrain,makeWorld,step,pack,unpack}=require('./world');
 const C=require('./civilization'),D=require('./disasters'),K=require('./kingdoms');
 const PORT=Number(process.env.PORT)||3000,SAVE_DIR=process.env.SAVE_DIR||path.join(__dirname,'saves');
 const rooms=new Map();
@@ -10,8 +10,19 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const fileFor=key=>path.join(SAVE_DIR,key+'.json');
 function loadWorld(key){
  try{
-  const d=JSON.parse(fs.readFileSync(fileFor(key),'utf8'));if(![3,4,5,6].includes(d.version)||d.n!==N)throw Error('version');
-  const w=makeWorld(d.seed);w.h=unpack(d.h);w.w=unpack(d.w);
+  const d=JSON.parse(fs.readFileSync(fileFor(key),'utf8'));if(![3,4,5,6,7,8].includes(d.version)||![LEGACY_N,PREVIOUS_N,N].includes(d.n))throw Error('version');
+  const w=makeWorld(d.seed),oldN=d.n,offset=(N-oldN)/2;
+  if(oldN!==N){
+   resizeSavedTerrain(w,unpack(d.h,oldN),unpack(d.w,oldN),oldN);
+   const shift=p=>({...p,x:p.x+offset,z:p.z+offset}),inside=p=>p&&p.x>=0&&p.x<=SIZE&&p.z>=0&&p.z<=SIZE;
+   d.buildings=Array.isArray(d.buildings)?d.buildings.map(b=>b&&({...shift(b),...(Array.isArray(b.houses)?{houses:b.houses.map(shift).filter(inside)}:{})})):d.buildings;
+   d.springs=(Array.isArray(d.springs)?d.springs:defaultSprings(oldN)).map(shift).filter(inside);
+   if(d.disasters){
+    const e=d.disasters.event;if(e?.type==='volcano')d.disasters.event=shift(e);
+    if(Array.isArray(d.disasters.cells))d.disasters.cells=d.disasters.cells.filter(p=>Array.isArray(p)&&Number.isInteger(p[0])&&p[0]>=0&&p[0]<oldN**2).map(([i,l,s])=>[i%oldN+offset,Math.floor(i/oldN)+offset,l,s]).filter(([x,z])=>x>=0&&z>=0&&x<N&&z<N).map(([x,z,l,s])=>[z*N+x,l,s]);
+   }
+  }else{w.h=unpack(d.h);w.w=unpack(d.w);}
+  if(Array.isArray(d.springs))w.springs=d.springs.filter(s=>s&&Number.isInteger(s.x)&&Number.isInteger(s.z)&&s.x>=1&&s.z>=1&&s.x<SIZE&&s.z<SIZE&&Number.isFinite(s.rate)&&s.rate>0).map(s=>({...s,rate:Math.min(3,s.rate)}));
   if(!Array.isArray(d.buildings)||d.buildings.length>C.MAX_BUILDINGS)throw Error('buildings');
   w.buildings=d.buildings.filter(b=>b&&Object.hasOwn(C.TYPES,b.type)&&Number.isFinite(b.x)&&Number.isFinite(b.z)&&b.x>=0&&b.x<=SIZE&&b.z>=0&&b.z<=SIZE&&Number.isInteger(b.id));
   w.nextId=Math.max(1,...w.buildings.map(b=>b.id+1),Number(d.nextId)||1);w.dayTime=clamp(Number.isFinite(d.dayTime)?d.dayTime:.27,0,1);w.simTime=Math.max(0,Number(d.simTime)||0);
@@ -23,7 +34,7 @@ function loadWorld(key){
 }
 function saveRoom(room){
  try{fs.mkdirSync(SAVE_DIR,{recursive:true});const w=room.world,f=fileFor(room.name);
-  const data={version:6,n:N,seed:w.seed,h:pack(w.h),w:pack(w.w),buildings:w.buildings,nextId:w.nextId,dayTime:w.dayTime,simTime:w.simTime,peakPopulation:w.peakPopulation,rain:false,flow:true,disasters:D.save(w),kingdoms:K.save(w)};
+  const data={version:8,n:N,seed:w.seed,h:pack(w.h),w:pack(w.w),springs:w.springs,buildings:w.buildings,nextId:w.nextId,dayTime:w.dayTime,simTime:w.simTime,peakPopulation:w.peakPopulation,rain:false,flow:true,disasters:D.save(w),kingdoms:K.save(w)};
   fs.writeFileSync(f+'.tmp',JSON.stringify(data));fs.renameSync(f+'.tmp',f);
  }catch(e){console.warn('Save failed in room '+room.name+': '+e.message)}
 }
@@ -37,7 +48,7 @@ function cleanName(s){return String(s||'Stvořitel').replace(/[\x00-\x1f<>]/g,''
 function send(res,status,obj){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj))}
 function snapshot(room){let volume=0;for(const d of room.world.w)volume+=d;return JSON.stringify({n:N,size:SIZE,seed:room.world.seed,h:pack(room.world.h),w:pack(room.world.w),rain:!!room.world.weatherRain,flow:true,volume:Math.round(volume),speed:Math.round(room.world.speed),civil:C.serialize(room.world),strategy:K.snapshot(room.world),weather:D.snapshot(room.world),pings:room.pings,players:[...room.players.values()].map(({id,kingdomId,name,color,x,z,tool})=>({id,kingdomId,name,color,x,z,tool}))})}
 function sse(res,event,data){if(res.destroyed||res.writableEnded||res.writableLength>500000)return;res.write('event: '+event+'\ndata: '+data+'\n\n')}
-const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/style.css':'style.css'};
+const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/audio.js':'audio.js','/style.css':'style.css'};
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
 const server=http.createServer((req,res)=>{
  let url;try{url=new URL(req.url,'http://localhost')}catch{return send(res,400,{error:'Bad request'})}
@@ -71,7 +82,7 @@ const server=http.createServer((req,res)=>{
     if(!result.ok)return send(res,409,result);
     const t=result.trade,who=K.get(w,t.from),other=K.get(w,t.to);
     const message=a.type==='tradeOffer'?who.name+' poslal(a) obchodní nabídku.':a.decision==='accept'?'Obchod mezi '+who.name+' a '+other.name+' proběhl.':'Obchodní nabídka byla zrušena.';
-    for(const q of room.players.values())if(q.kingdomId===t.from||q.kingdomId===t.to)sse(q.res,'notice',JSON.stringify({message}));
+    for(const q of room.players.values())if(q.kingdomId===t.from||q.kingdomId===t.to)sse(q.res,'notice',JSON.stringify({message,sound:a.type==='tradeOffer'?'offer':a.decision==='accept'?'trade':'cancel'}));
     room.dirty=true;
    }
    else if(a.type==='disasters'){

@@ -2,6 +2,7 @@
 // Server-authoritative hazards, measured in simulated seconds. Natural
 // disasters do not advance while nobody is connected.
 const {N,SIZE,CELLS,idx}=require('./world');
+const WAVE_SPEED=3.1*SIZE/96;
 const DT=.05,SCHEDULE_VERSION=2,FIRST=[300,480],BETWEEN=[360,600],clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const RULES={
  rain:{warning:5,duration:22,recovery:7},
@@ -25,7 +26,7 @@ function volcanoSite(w,d){
   if(w.h[i]>3.5&&w.w[i]<.25)candidates.push({x,z,score:w.h[i]+random(d)*2.8});
  }
  candidates.sort((a,b)=>b.score-a.score);
- return candidates[Math.floor(random(d)*Math.min(12,candidates.length))]||{x:48,z:48};
+ return candidates[Math.floor(random(d)*Math.min(12,candidates.length))]||{x:SIZE/2,z:SIZE/2};
 }
 function directionCell(side,depth,cross){
  if(side===0)return idx(cross,depth);
@@ -99,10 +100,10 @@ function surge(w,e,age,dt){
  // Advance a wave front from the selected ocean edge. Only low land
  // connected along its incoming path is supplied; high embankments block it.
  // Existing water then flows normally, so floodwater drains naturally.
- const front=age*3.1,reach=Math.min(SIZE,Math.ceil(front+5));
+ const front=age*WAVE_SPEED,reach=Math.min(SIZE,Math.ceil(front+5));
  for(let across=0;across<N;across++){
   const crest=front+Math.sin(across*.14+e.side)*1.3;
-  const head=e.height*(1-.38*clamp(crest/60,0,1));
+  const head=e.height*(1-.38*clamp(crest/(60*SIZE/96),0,1));
   for(let depth=0;depth<=reach;depth++){
    const i=directionCell(e.side,depth,across);
    if(w.h[i]>=head)break;
@@ -162,7 +163,7 @@ function cells(w){
 function snapshot(w){
  const d=init(w),e=d.event;let event=null;
  if(e){const ph=phase(w,e),elapsed=Math.max(0,w.simTime-e.start),end=ph==='warning'?e.warning:ph==='active'?e.warning+e.duration:e.warning+e.duration+e.recovery;
-  event={id:e.id,type:e.type,phase:ph,remaining:Math.max(0,Math.ceil(end-elapsed)),elapsed:Math.round(elapsed*100)/100,x:e.x,z:e.z,side:e.side,height:e.height,front:e.type==='tsunami'?Math.max(0,(elapsed-e.warning)*3.1):undefined};
+  event={id:e.id,type:e.type,phase:ph,remaining:Math.max(0,Math.ceil(end-elapsed)),elapsed:Math.round(elapsed*100)/100,x:e.x,z:e.z,side:e.side,height:e.height,front:e.type==='tsunami'?Math.max(0,(elapsed-e.warning)*WAVE_SPEED):undefined};
  }
  return {enabled:d.enabled,event,raining:!!w.weatherRain,drought:!!w.weatherDrought,cells:cells(w)};
 }

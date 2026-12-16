@@ -6,7 +6,7 @@
 </head>
 <body>
 <canvas id="scene" aria-label="Interaktivní 3D svět"></canvas><div id="weather" aria-hidden="true"></div>
-<header><div class="brand"><div class="logo">◈</div><div><h1>TERRAFORM<span> GODS</span></h1><p>CIVILIZATION · V1.7</p></div></div><div class="topright"><div class="connection"><i id="dot"></i><span id="status">Připojuji…</span></div><button id="roomBtn" class="outline" title="Místnost, pozvánka a nastavení pohrom">⌘ <span id="roomName">ISLAND</span> ▾</button><button id="tradeBtn" class="outline tradeButton" title="Obchod se spoluhráči">⇄ <span>Obchod</span><b id="tradeCount" hidden>0</b></button><button id="helpBtn" class="square" title="Ovládání">?</button></div></header>
+<header><div class="brand"><div class="logo">◈</div><div><h1>TERRAFORM<span> GODS</span></h1><p>CIVILIZATION · V1.9</p></div></div><div class="topright"><div class="connection"><i id="dot"></i><span id="status">Připojuji…</span></div><button id="roomBtn" class="outline" title="Místnost, pozvánka a nastavení pohrom">⌘ <span id="roomName">ISLAND</span> ▾</button><button id="tradeBtn" class="outline tradeButton" title="Obchod se spoluhráči">⇄ <span>Obchod</span><b id="tradeCount" hidden>0</b></button><button id="soundBtn" type="button" class="square soundButton" aria-label="Vypnout zvuk" aria-pressed="true" title="Vypnout zvuk">🔊</button><button id="helpBtn" class="square" title="Ovládání">?</button></div></header>
 <section class="overview panel" aria-label="Civilizace">
  <div class="overviewHead"><div><h2 id="civilTitle">Neobydlený ostrov</h2><p id="civilSub">Založte první osadu</p></div><div class="clock" id="dayTime">—</div></div>
  <div class="overviewStats">
@@ -25,7 +25,7 @@
  <p id="toolInfo" class="toolInfo"></p><div id="buildHint" class="buildHint" hidden>Klikni na terén pro umístění. Vlastní stavby do 15 m tvoří síť; zásobovací centrum ji prodlouží na 25 m.</div>
 </aside>
 <aside class="world panel">
- <div class="panelTitle"><div><h2>Ostrov</h2><p>96 × 96 m</p></div><span class="live">● LIVE</span></div>
+ <div class="panelTitle"><div><h2>Ostrov</h2><p>108 × 108 m</p></div><span class="live">● LIVE</span></div>
  <div class="mini"><canvas id="map" width="192" height="192" aria-label="Minimapa"></canvas><div class="north">N</div></div>
  <div class="line"></div>
  <div id="inspector" hidden><div class="detailHeading"><h3 id="detailName"></h3><button id="closeDetail" class="miniButton" title="Zavřít">×</button></div><p id="detailStatus"></p><div id="detailRows"></div><div class="detailActions"><button id="focusDetail" class="textButton">Zaměřit</button><button id="renameDetail" class="textButton">Přejmenovat</button><button id="tradeDetail" class="textButton" hidden>Obchod</button><button id="removeDetail" class="textButton dangerText">Zbourat</button></div><div class="line"></div></div>
@@ -44,5 +44,6 @@
 <p class="tradeBalance" id="tradeBalance"></p><button id="offerSend" type="button" class="primary wide">Odeslat nabídku</button><div class="line"></div><h3 class="tradeHeading">Čekající nabídky</h3><div id="tradeOffers" class="tradeOffers"></div><p id="tradeEmpty" class="empty">Žádné čekající nabídky.</p><p class="sub">Výměna proběhne až po přijetí druhou stranou. Nabídka platí 3 minuty, pokud jsou zásoby a kapacity stále dostupné.</p></form></dialog>
 <dialog id="renameDialog"><form method="dialog"><div class="dialogHead"><h2>Přejmenovat osadu</h2><button class="square" value="cancel">×</button></div><label for="townName">Název</label><input id="townName" maxlength="22"><button type="button" id="renameSave" class="primary wide">Uložit</button></form></dialog>
 <div id="loading"><div class="loadMark">◈</div><h2>Vytvářím svět…</h2><p>Čekám na server</p></div>
+<script src="/audio.js"></script>
 <script src="/app.js"></script>
 </body></html>
