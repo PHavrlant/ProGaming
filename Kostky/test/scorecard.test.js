@@ -82,3 +82,14 @@ test('fixed colgroup and score row spacing are unchanged when score buttons appe
   assert.match(css,/#scoreTable\s*\{[^}]*table-layout:fixed/);
   assert.match(css,/#scoreTable \.category-row td\{height:22px;padding-top:1px;padding-bottom:1px\}/);
 });
+test('scorecard previews repeated-value pairs using the same scoring rules as server',()=>{
+  const {table,room,context}=scorecard();
+  room.dice=[6,6,6,6,2,2];
+  context.renderScores(room);
+  assert.match(table.innerHTML,/data-category="twoPairs"[^>]*>24<\/button>/);
+  assert.match(table.innerHTML,/data-category="threePairs"[^>]*>28<\/button>/);
+  room.dice=[6,6,6,6,1,2];
+  context.renderScores(room);
+  assert.match(table.innerHTML,/data-category="twoPairs"[^>]*>24<\/button>/);
+  assert.match(table.innerHTML,/data-category="threePairs"[^>]*>0<\/button>/);
+});

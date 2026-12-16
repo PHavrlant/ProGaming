@@ -1,4 +1,4 @@
-# MiriDice – Kostková hra (v1.5)
+# MiriDice – Kostková hra (v1.6)
 
 Originální multiplayerová kostková hra s animovanými 3D kostkami, low-poly horskou atmosférou a šesti kostkami. Běží v HTML/CSS/JavaScript a na Node.js serveru bez externích závislostí. Čeština, kompaktní desktop i mobil.
 
@@ -37,13 +37,13 @@ Pokud aktualizuješ existující službu z v1.1, ponech její dosavadní název 
   - 1×5: nejméně pět stejných • součet pěti kostek.
   - 1×6: všech šest stejných • 45 bodů.
   Při více možnostech se použije nejvyšší platný součet, přebytečné kostky nebodují.
-- Kombinace (skupiny různých hodnot, boduje se součet použitých kostek):
-  - 2×2: dva různé páry (4 kostky).
+- Kombinace (boduje se součet použitých kostek):
+  - 2×2: dva páry, které mohou mít stejnou hodnotu (4 použité kostky). Např. 6,6,6,6,1,2 → 24 bodů.
   - 2×3: dvě různé trojice (6 kostek).
-  - 3×2: tři různé páry (6 kostek).
+  - 3×2: tři páry, které mohou mít stejnou hodnotu (6 použitých kostek). Např. 6,6,6,6,2,2 → 28 bodů.
   - 3+2: trojice a pár různých hodnot (5 kostek).
   - 4+2: čtveřice a pár různých hodnot (6 kostek).
-  Přebývající kostky se nepočítají; pokud lze sestavit více platných kombinací, vybere se nejvyšší skóre. Například 2,2,4,4,6,6 dává za 2×2 20 bodů (4+4+6+6) a za 3×2 24 bodů.
+  Každá kostka se počítá nejvýše jednou. Přebývající kostky se nepočítají; pokud lze sestavit více platných kombinací, vybere se nejvyšší skóre. Například 2,2,4,4,6,6 dává za 2×2 20 bodů (4+4+6+6) a za 3×2 24 bodů.
 - Malá postupka: pět po sobě jdoucích hodnot (1–5 nebo 2–6) = 15 bodů. Velká postupka: 1–6 = 25 bodů. Šance: součet všech šesti kostek.
 - Rozložení na notebooku má kompaktní bodovací kartu se všemi 19 kategoriemi bez opakovaného nadpisu, samostatných názvů skupin a přebytečného svislého prostoru. Skupiny odděluje mezera 4 px; ikonky kategorií jsou zachované a řádky mají 1 px svislého vnitřního odsazení. Pevné rozložení sloupců zachovává jejich stejnou šířku, i když se objeví tlačítka se skóre; cíl je 1280×600 až 1366×768 pixelů využitelné plochy. Při výšce pod tuto úroveň se tabulka může posouvat uvnitř panelu.
 - Na tah jsou 2 minuty, pouze když jsou všichni hráči připojeni. Po vypršení server zapíše nejvýnosnější volnou kategorii z aktuálních kostek (bez hodu nejprve provede jeden hod). Ostatní hráči vidí hody a vybrané kostky.

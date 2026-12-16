@@ -23,13 +23,20 @@ test('MiriDice 19 categories, same dice, combinations, sequences, chance and no 
   assert.deepEqual(Rules.categories.slice(11).map(c=>c.name),['2×2','2×3','3×2','3+2','4+2','Malá postupka','Velká postupka','Šance']);
   assert.equal(Rules.score('twoPairs',[2,2,4,4,6,6]),20);
   assert.equal(Rules.score('twoPairs',[1,1,1,1,6,6]),14);
-  assert.equal(Rules.score('twoPairs',[4,4,4,4,4,4]),0);
+  assert.equal(Rules.score('twoPairs',[4,4,4,4,4,4]),16);
   assert.equal(Rules.score('twoPairs',[1,1,2,3,4,6]),0);
+  assert.equal(Rules.score('twoPairs',[6,6,6,6,1,2]),24);
+  assert.equal(Rules.score('twoPairs',[6,6,6,6,2,2]),24);
+  assert.equal(Rules.score('twoPairs',[6,6,6,1,2,3]),0);
   assert.equal(Rules.score('doubleTriple',[2,2,2,5,5,5]),21);
   assert.equal(Rules.score('doubleTriple',[6,6,6,6,6,6]),0);
   assert.equal(Rules.score('doubleTriple',[2,2,2,2,5,5]),0);
   assert.equal(Rules.score('threePairs',[2,2,4,4,6,6]),24);
-  assert.equal(Rules.score('threePairs',[1,1,1,1,3,3]),0);
+  assert.equal(Rules.score('threePairs',[1,1,1,1,3,3]),10);
+  assert.equal(Rules.score('threePairs',[6,6,6,6,2,2]),28);
+  assert.equal(Rules.score('threePairs',[6,6,6,6,6,6]),36);
+  assert.equal(Rules.score('threePairs',[6,6,6,6,1,2]),0);
+  assert.equal(Rules.score('threePairs',[6,6,6,5,5,5]),0);
   assert.equal(Rules.score('threeTwo',[6,6,6,5,5,1]),28);
   assert.equal(Rules.score('threeTwo',[2,2,2,6,6,6]),22);
   assert.equal(Rules.score('threeTwo',[1,1,1,1,1,6]),0);
@@ -46,6 +53,20 @@ test('MiriDice 19 categories, same dice, combinations, sequences, chance and no 
   assert.equal(Rules.score('number6',[6,6,6,5,5,1]),18);
   assert.deepEqual(Rules.tally({number1:6,number2:12,number3:18,number4:24,number5:20}),{total:80});
   assert.deepEqual(Rules.tally({number1:6,number2:12,number3:18,number4:24,number5:30,number6:36,oneKind6:45}),{total:171});
+});
+test('pair categories score the best valid subset of distinct dice for every possible six-die roll',()=>{
+  function evenCounts(d){return [1,2,3,4,5,6].every(v=>d.filter(x=>x===v).length%2===0)}
+  function sum(d){return d.reduce((a,b)=>a+b,0)}
+  for(let roll=0;roll<6**6;roll++){
+    let n=roll;const dice=Array.from({length:6},()=>{const v=n%6+1;n=Math.floor(n/6);return v});
+    let best=0;
+    for(let i=0;i<6;i++)for(let j=i+1;j<6;j++){
+      const subset=dice.filter((_,k)=>k!==i&&k!==j);
+      if(evenCounts(subset))best=Math.max(best,sum(subset));
+    }
+    assert.equal(Rules.score('twoPairs',dice),best,dice.join(''));
+    assert.equal(Rules.score('threePairs',dice),evenCounts(dice)?sum(dice):0,dice.join(''));
+  }
 });
 test('lobby, two players, turn permissions, hold, full match and winner',async t=>{
   const server=createGameServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));
