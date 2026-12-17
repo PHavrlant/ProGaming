@@ -2,6 +2,7 @@ import {N,TYPES,ROUTES,createWorld,coords,flow,snowy,routePath,routeStats,canBui
 import {Renderer} from './render.js';
 import {statisticsHtml} from './statistics.js';
 import {priceDraft,stepRentalPrice,priceSteppersHtml,RATE_NAMES} from './pricing.js';
+import {GameAudio,soundMix,DEFAULT_VOLUME} from './audio.js';
 const $=id=>document.getElementById(id);
 let renderer;
 try{renderer=new Renderer($('map'))}catch(e){$('menuError').textContent='Pro zobrazení hry je nutné aktivní WebGL: '+e.message;throw e}
@@ -10,12 +11,51 @@ renderer.setState(state);
 const fmt=x=>Math.round(x).toLocaleString('cs-CZ');
 const money=x=>fmt(x)+' Kč';
 const me=()=>state.players.find(p=>p.id===session?.you);
+let preferences={};
+try{preferences=JSON.parse(localStorage.getItem('pohoda-audio'))||{}}catch{}
+const sound=new GameAudio({enabled:preferences.enabled!==false,volume:preferences.volume});
+function refreshSoundControl(){
+ const on=sound.available&&sound.enabled&&sound.volume>0,button=$('soundToggle');
+ button.disabled=!sound.available;button.textContent=on?'🔊':'🔇';
+ button.setAttribute('aria-pressed',String(on));
+ button.title=sound.available?(on?'Vypnout zvuk':'Zapnout zvuk'):'Zvuk v tomto prohlížeči není dostupný';
+ button.setAttribute('aria-label',button.title);
+ $('soundVolume').disabled=!sound.available;
+ $('soundVolume').value=Math.round(sound.volume*100);
+ $('soundPercent').textContent=Math.round(sound.volume*100)+' %';
+}
+function saveSound(){
+ try{localStorage.setItem('pohoda-audio',JSON.stringify({enabled:sound.enabled,volume:sound.volume}));}catch{}
+ refreshSoundControl();
+}
+function unlockSound(){const available=sound.available;sound.unlock();if(available!==sound.available)refreshSoundControl();}
+function updateAudio(){
+ const active=Boolean(session&&$('menu').hidden&&!document.hidden);
+ sound.setActive(active);if(active&&sound.audible())sound.update(soundMix(state,renderer.water,renderer.camera().target,renderer.zoom));
+}
+$('soundToggle').onclick=()=>{
+ const on=sound.enabled&&sound.volume>0;
+ if(on)sound.setEnabled(false);
+ else{if(sound.volume===0)sound.setVolume(DEFAULT_VOLUME);sound.setEnabled(true);unlockSound();}
+ saveSound();updateAudio();
+};
+$('soundVolume').addEventListener('input',()=>{
+ sound.setVolume(Number($('soundVolume').value)/100);sound.setEnabled(sound.volume>0);
+ unlockSound();saveSound();updateAudio();
+});
+document.addEventListener('pointerdown',unlockSound,{passive:true});
+document.addEventListener('keydown',unlockSound);
+document.addEventListener('visibilitychange',updateAudio);
+setInterval(updateAudio,220);
+refreshSoundControl();
+
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,data){const res=await fetch(url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});const j=await res.json();if(!res.ok)throw Error(j.error||'Server není dostupný.');return j}
 function message(text,bad=false){$('notice').className='notice show'+(bad?' bad':'');$('notice').textContent=text;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').className='notice',3200)}
 function accept(j,newRoom=false){
  if(!newRoom&&session&&(session.code!==j.code||session.you!==j.you))return;
  if(!newRoom&&(j.state.version<state.version||j.state.tick<state.tick))return;
+ const previousRevenue=me()?.total;
  const next=j.state,changed=newRoom||next.version!==state.version,ticked=next.tick!==state.tick;
  session={code:j.code,you:j.you,token:j.token};
  if(changed){state={...next};if(newRoom){renderer.state=null;lastPreview={};}}
@@ -24,7 +64,7 @@ function accept(j,newRoom=false){
   // Motion history retains the old arrays instead of changing them in place.
   for(const k of ['tick','day','tourists','shuttles','players','nextId','events','reviews'])state[k]=next[k];
  }
- if(changed||ticked){renderer.setState(state);update();}
+ if(changed||ticked){renderer.setState(state);update();if(!newRoom&&Number.isFinite(previousRevenue)&&me()?.total>previousRevenue)sound.effect('income');}
  else $('connection').textContent='Online · aktivní svět';
  if(newRoom)try{sessionStorage.setItem('pohoda-session',JSON.stringify(session))}catch{}
 }
@@ -39,20 +79,20 @@ function update(){
 }
 async function connect(kind){
  if(busy)return;busy=true;$('create').disabled=$('join').disabled=true;$('menuError').textContent='';
- try{const name=$('name').value;const j=await api('/api/'+kind,{name,code:$('joinCode').value});accept(j,true);start=null;renderer.start=null;renderer.preview=[];renderer.reset();setMode({kind:'inspect'});$('menu').hidden=true;$('resume').hidden=false;message('Vítej v údolí! Připoj hlavní silnici k parkovišti a zázemí.');}
+ try{const name=$('name').value;const j=await api('/api/'+kind,{name,code:$('joinCode').value});accept(j,true);start=null;renderer.start=null;renderer.preview=[];renderer.reset();setMode({kind:'inspect'});$('menu').hidden=true;$('resume').hidden=false;updateAudio();message('Vítej v údolí! Připoj hlavní silnici k parkovišti a zázemí.');}
  catch(e){$('menuError').textContent=e.message}
  finally{busy=false;$('create').disabled=$('join').disabled=false;}
 }
 $('create').onclick=()=>connect('create');$('join').onclick=()=>connect('join');$('joinCode').addEventListener('keydown',e=>{if(e.key==='Enter')connect('join')});
-$('leave').onclick=()=>{$('menu').hidden=false;$('resume').hidden=!session};
-$('resume').onclick=()=>{$('menu').hidden=true};
+$('leave').onclick=()=>{$('menu').hidden=false;$('resume').hidden=!session;updateAudio();};
+$('resume').onclick=()=>{$('menu').hidden=true;updateAudio();};
 $('copyRoom').onclick=async()=>{if(!session)return;try{await navigator.clipboard.writeText(session.code);message('Kód místnosti zkopírován.')}catch{message('Kód pro spoluhráče: '+session.code)}};
 async function poll(){if(!session||polling||busy)return;polling=true;try{accept(await api('/api/state?'+new URLSearchParams(session)))}catch{$('connection').textContent='Spojení přerušeno · zkouším znovu'}finally{polling=false}}
 setInterval(poll,280);
 try{const saved=JSON.parse(sessionStorage.getItem('pohoda-session'));if(saved){api('/api/state?'+new URLSearchParams(saved)).then(j=>{if(session||busy)return;accept(j,true);$('menu').hidden=true;$('resume').hidden=false;setMode({kind:'inspect'})}).catch(()=>sessionStorage.removeItem('pohoda-session'));}}catch{}
 async function action(a){
  if(!session||busy)return false;busy=true;
- try{const j=await api('/api/action',{...session,...a});accept(j);return true;}
+ try{const j=await api('/api/action',{...session,...a});accept(j);sound.effect(a.kind);return true;}
  catch(e){message(e.message,true);return false;}
  finally{busy=false;}
 }

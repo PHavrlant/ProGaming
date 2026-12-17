@@ -62,3 +62,11 @@ footer{height:25px;flex-shrink:0;display:flex;align-items:center;justify-content
 @media(max-width:640px){.brand small{display:none}.stat-grid{gap:5px}.stat-card{padding:7px}.stat-card b{font-size:15px}.stat-card.stat-revenue{grid-column:auto}.stat-grid .stat-revenue{grid-column:1/-1}}
 
 @media(max-width:380px){.price-dialog{padding:16px}.price-field{gap:7px}.price-step{width:36px;height:40px}.price-value{min-width:69px;font-size:14px}.price-stepper{gap:4px}}
+
+/* Local sound controls, separate from the shared multiplayer world. */
+.camera .sound-toggle{border-left:1px solid var(--line);margin-left:2px;border-radius:4px 8px 8px 4px;font-size:16px}
+.audio-settings{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+.audio-settings label{margin:0 0 5px;display:flex;justify-content:space-between;align-items:center;color:#c7d9ca}
+.audio-settings output{color:var(--gold);font-variant-numeric:tabular-nums}
+.audio-settings input[type=range]{display:block;padding:0;width:100%;height:24px;accent-color:#accda3;border:0;background:transparent;cursor:pointer}
+@media(max-width:640px){.camera .sound-toggle{font-size:13px;width:28px}.audio-settings{margin-top:8px;padding-top:6px}}

@@ -1,4 +1,4 @@
-export const N=64;
+export const N=66;
 export const TYPES={
  office:{name:'Cestovní kancelář',cost:900,icon:'✦',color:'#f4b65b',desc:'Přitahuje turisty a zvyšuje návštěvnost vlastních tras.'},
  boat:{name:'Půjčovna lodí',cost:650,icon:'≈',color:'#44bfeb',desc:'Postav ji u řeky nebo jezera.'},

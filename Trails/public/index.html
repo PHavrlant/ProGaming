@@ -23,11 +23,11 @@
 <div class="map-bottom">
  <div class="map-key panel"><span><i style="background:#56bac5"></i> Voda</span><span><i style="background:#687475"></i> Silnice</span><span><i style="background:#edf5ee"></i> Sníh</span><span><i style="background:#7ca87d"></i> Les / louky</span></div>
  <div class="hint panel" id="hint">Klikni na mapu pro zobrazení místa.</div>
- <div class="camera panel"><button id="rotateL" title="Otočit doleva" aria-label="Otočit doleva">↶</button><button id="rotateR" title="Otočit doprava" aria-label="Otočit doprava">↷</button><button id="zoomOut" title="Oddálit" aria-label="Oddálit">−</button><button id="zoomIn" title="Přiblížit" aria-label="Přiblížit">+</button><button id="resetCam" title="Výchozí pohled" aria-label="Výchozí pohled">⌂</button></div>
+ <div class="camera panel"><button id="rotateL" title="Otočit doleva" aria-label="Otočit doleva">↶</button><button id="rotateR" title="Otočit doprava" aria-label="Otočit doprava">↷</button><button id="zoomOut" title="Oddálit" aria-label="Oddálit">−</button><button id="zoomIn" title="Přiblížit" aria-label="Přiblížit">+</button><button id="resetCam" title="Výchozí pohled" aria-label="Výchozí pohled">⌂</button><button id="soundToggle" class="sound-toggle" aria-pressed="true" title="Vypnout zvuk" aria-label="Vypnout zvuk">🔊</button></div>
 </div>
 <div id="detail" class="detail panel" hidden></div>
 </main>
-<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v2.0</b></span></footer>
+<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v2.1</b></span></footer>
 </div>
 <div id="menu" class="overlay">
 <div class="menu-card">
@@ -43,6 +43,7 @@
 <label for="joinCode">Kód místnosti</label><div class="join-row"><input id="joinCode" maxlength="6" placeholder="ABC123" style="text-transform:uppercase"><button id="join" class="join">Připojit</button></div>
 <div id="menuError" class="error" role="alert"></div>
 <button id="resume" class="resume" hidden>← Zpět do hry</button>
+<div class="audio-settings"><label for="soundVolume">Hlasitost zvuků <output id="soundPercent">45 %</output></label><input id="soundVolume" type="range" min="0" max="100" step="5" value="45"></div>
 <small class="menu-note">Založ místnost i pro sólovou hru. Ostatním pošli kód místnosti.</small>
 </div></div>
 </div>

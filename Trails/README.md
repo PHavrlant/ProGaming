@@ -1,4 +1,4 @@
-# POHODA TYCOON v2.0
+# POHODA TYCOON v2.1
 
 Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni sdílejí jednu horskou krajinu, každý vede vlastní cestovní kancelář a má vlastní rozpočet. Nepotřebuje žádné externí knihovny, CDN ani registraci.
 
@@ -18,6 +18,12 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 - Pro vzdálené hraní přes internet je potřeba hostovat Node.js server na veřejně dostupném serveru (ideálně za HTTPS). Samotný HTML soubor nebo kód místnosti nestačí.
 - Port lze nastavit proměnnou `PORT`. Server poslouchá na všech síťových rozhraních. Případně je třeba povolit přístup pro Node.js ve firewallu.
 - Pro sólo hru jednoduše založ vlastní místnost.
+
+## Novinky v2.1
+- Mapa je nyní 66 × 66 polí (+6,3 % plochy oproti v2.0). Hlavní silnice je na řádku 64; příklady níže jsou upravené pro její novou polohu.
+- Přibyly lokální zvuky prostředí: šum větru, tekoucí voda, občasný zpěv ptáků, motory aut a minibusů, šplouchnutí při plavbě a jemné zvuky kol a lyží. Hlasitost vody, dopravy a sportů se mění s polohou a přiblížením kamery.
+- Stavba, úprava terénu, nový pramen, bourání, změna ceny a příjem tržeb mají vlastní krátké zvukové efekty. Zvuky se syntetizují pomocí Web Audio API přímo v prohlížeči, bez externích souborů.
+- Klepnutím na reproduktor vedle ovládání kamery zvuky vypneš nebo zapneš. Hlasitost upravíš v hlavním menu (☰). Nastavení se pamatuje v prohlížeči. Kvůli pravidlům automatického přehrávání se zvuk spustí až po prvním kliknutí nebo stisku klávesy. V menu a neaktivní kartě se ztlumí. Bez podpory Web Audio hra dál funguje bez zvuku.
 
 ## Novinky v2.0
 - Mapa se zvětšila z 60 × 60 na 64 × 64 polí (+13,8 % plochy). Hlavní silnice je nyní na řádku 62 (souřadnice od 1); v jižní a východní části přibylo místo pro další areály. Původní příklady níže jsou upravené pro novou silnici.
@@ -87,7 +93,7 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 ### Ověřený příklad vodáckého areálu
 Pro první vodáckou trasu lze použít tyto souřadnice (v detailu mapy se počítají od 1):
 1. Půjčovna lodí na 30 / 27.
-2. Silnice od 30 / 62 (hlavní silnice) do 30 / 24.
+2. Silnice od 30 / 64 (hlavní silnice) do 30 / 24.
 3. Parkoviště na 29 / 24.
 4. Minibus + přívěs (depo) na 29 / 23.
 5. Silniční odbočka od 32 / 37 do 31 / 37.
@@ -97,7 +103,7 @@ Příjezd prvního návštěvníka i svoz chvíli trvají, protože auta a minib
 
 ### Ověřený příklad lyžařského areálu
 1. Půjčovna lyží na 40 / 29.
-2. Silnice od 39 / 62 do 39 / 28.
+2. Silnice od 39 / 64 do 39 / 28.
 3. Parkoviště na 38 / 27.
 4. Sjezdovka od 43 / 22 do 41 / 30.
 5. Lanovka od 41 / 30 do 43 / 22 (opačný směr než sjezdovka).
@@ -106,13 +112,13 @@ Bez lanovky nebo parkování s příjezdem není sjezdovka v provozu. Příklad 
 
 ### Ověřený příklad cyklistického areálu
 1. Půjčovna kol na 15 / 34.
-2. Silnice od 15 / 62 do 15 / 36.
+2. Silnice od 15 / 64 do 15 / 36.
 3. Parkoviště na 16 / 36.
 4. Cyklostezka: klikni na start 15 / 34, potom na bod 20 / 35. Návrat se automaticky uzavře.
 
 ### Ověřený příklad jezerního areálu
 1. Půjčovna lodí na 36 / 53.
-2. Silnice od 37 / 62 do 37 / 52.
+2. Silnice od 37 / 64 do 37 / 52.
 3. Parkoviště na 36 / 55.
 4. V Doprava zvol „Projížďka po jezeře“, klikni na nástup 35 / 53 a potom na bod 28 / 49.
 
@@ -138,4 +144,4 @@ Turisté se automaticky vrátí na původní břeh, vrátí loď a ohodnotí vý
 ```
 npm test
 ```
-Testy pokrývají nepřerušené odvodnění po úpravách terénu, silnice a parkoviště, celý cyklus návštěvy včetně svozu, fronty, kapacitu minibusu a přívěsu, povinnou lanovku a celý lyžařský cyklus, oddělené platby, stavění uzavřených cyklookruhů, interpolaci snímků, nepřerušené zastavení a postupnou vykládku minibusu, ekonomiku, skutečné recenze dokončených výletů, jezerní okruh s návratem do půjčovny bez minibusu, validaci změn terénu, statické ikony spokojenosti při odjezdu, ceníky upravované tlačítky, kritičtější recenze, platby podle rezervace, vliv cen a hodnocení na příchody, kolísavou obsazenost a konkurenci mezi hráči, souhrnné a denní statistiky, synchronizaci místností, oddělení hráčů a 3D geometrii/kameru (bez živého prohlížeče).
+Testy pokrývají nepřerušené odvodnění po úpravách terénu, silnice a parkoviště, celý cyklus návštěvy včetně svozu, fronty, kapacitu minibusu a přívěsu, povinnou lanovku a celý lyžařský cyklus, oddělené platby, stavění uzavřených cyklookruhů, interpolaci snímků, nepřerušené zastavení a postupnou vykládku minibusu, ekonomiku, skutečné recenze dokončených výletů, jezerní okruh s návratem do půjčovny bez minibusu, validaci změn terénu, statické ikony spokojenosti při odjezdu, ceníky upravované tlačítky, kritičtější recenze, platby podle rezervace, vliv cen a hodnocení na příchody, kolísavou obsazenost a konkurenci mezi hráči, souhrnné a denní statistiky, zvukovou vzdálenost a správu Web Audio, synchronizaci místností, oddělení hráčů a 3D geometrii/kameru (bez živého prohlížeče).

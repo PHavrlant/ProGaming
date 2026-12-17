@@ -147,7 +147,7 @@ function skiSetup(withLift=true){
 }
 test('ski piste needs ski rental and parking downhill, plus a lift to the upper station',()=>{
  const {s,p,r,top,bottom,rental}=skiSetup(false);
- assert.equal(N,64);assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/lanovka/);
+ assert.equal(N,66);assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/lanovka/);
  assert.equal(roadPath(s,idx(11,GATE_Z),rental),null);
  assert.ok(liftPath(s,bottom,top));assert.equal(liftPath(s,top,bottom),null);
  act(s,p,{kind:'lift',i:bottom,end:top});assert.ok(routeStats(s,r).active);
@@ -512,12 +512,12 @@ test('a late joining player has a fresh timeline and overview renders empty and 
 
 test('expanded terrain adds usable southern and eastern parcels and the main highway reaches both gates',()=>{
  const s=createWorld(),p=player();s.players.push(p);const water=flow(s);
- assert.equal(N,64);assert.equal(s.heights.length,4096);assert.ok(s.heights.every(Number.isFinite));
- assert.equal(GATE_Z,61);assert.equal(publicRoad().length,64);
- assert.equal(publicRoad()[0],idx(0,61));assert.equal(publicRoad().at(-1),idx(63,61));
- assert.equal(coords(water.rivers[0].at(-1))[1],63);
+ assert.equal(N,66);assert.equal(s.heights.length,4356);assert.ok(s.heights.every(Number.isFinite));
+ assert.equal(GATE_Z,63);assert.equal(publicRoad().length,66);
+ assert.equal(publicRoad()[0],idx(0,63));assert.equal(publicRoad().at(-1),idx(65,63));
+ assert.equal(coords(water.rivers[0].at(-1))[1],65);
  // New land down by the highway is immediately usable by a small business.
- const parking=idx(62,60),bike=idx(62,59);
+ const parking=idx(64,62),bike=idx(64,61);
  assert.ok(!water.wet.has(parking)&&!water.wet.has(bike));
  act(s,p,{kind:'build',i:parking,type:'parking'});act(s,p,{kind:'build',i:bike,type:'bike'});
  assert.ok(roadToParking(s,s.buildings[0]));
@@ -559,4 +559,74 @@ test('plus and minus controls change only their own rental draft by 10 Kč and r
  assert.doesNotMatch(html,/<input/);assert.equal((html.match(/<button/g)||[]).length,4);
  act(s,p,{kind:'price',i:building.i,buildingId:building.id,prices});
  assert.equal(rentalPrice(s,'boat',building.id),190);assert.equal(rentalPrice(s,'lake',building.id),125);
+});
+
+test('ambient sound mix follows camera proximity and only active vehicles and sports',async()=>{
+ const {soundMix}=await import('./public/audio.js');
+ const s=createWorld(),water=flow(s),i=water.rivers[0].find(j=>coords(j)[1]>40),[x,z]=coords(i),mid=(N-1)/2;
+ const center=[x-mid,5,z-mid],away=[-mid+1,5,mid-3];
+ const initial=soundMix(s,water,center,3),distant=soundMix(s,water,away,3);
+ assert.equal(initial.stream,1);assert.ok(distant.stream<initial.stream);
+ assert.equal(initial.traffic,0);assert.equal(initial.boats,0);
+ s.tourists=[{phase:'carIn',path:[i],progress:0},{phase:'activity',type:'lake',path:[i],progress:0}];
+ s.shuttles=[{phase:'returning',path:[i],progress:0}];
+ const busy=soundMix(s,water,center,3);
+ assert.ok(busy.traffic>.8);assert.ok(busy.boats>.8);
+ assert.ok(soundMix(s,water,away,3).traffic<busy.traffic);
+ s.tourists[0].phase='walkBack';s.shuttles[0].phase='idle';
+ assert.equal(soundMix(s,water,center,3).traffic,0);
+ assert.ok(Object.values(busy).every(n=>Number.isFinite(n)&&n>=0&&n<=1.2));
+});
+
+test('audio is opt-in through gesture, gains follow mute/volume, and action sounds are bounded',async()=>{
+ const {GameAudio,DEFAULT_VOLUME}=await import('./public/audio.js');
+ class Param{
+  constructor(){this.value=0;}
+  cancelScheduledValues(){}
+  setTargetAtTime(v){this.value=v;}
+  setValueAtTime(v){this.value=v;}
+  exponentialRampToValueAtTime(v){this.value=v;}
+ }
+ class Node{
+  constructor(c){this.c=c;this.gain=new Param();this.frequency=new Param();this.Q=new Param();}
+  connect(){}disconnect(){}
+  start(){this.c.started++;}
+  stop(){this.c.stopped++;}
+ }
+ class AudioMock{
+  constructor(){this.currentTime=0;this.sampleRate=8000;this.state='suspended';this.destination={};this.started=0;this.stopped=0;this.resumes=0;}
+  createGain(){return new Node(this);}
+  createBufferSource(){return new Node(this);}
+  createBiquadFilter(){return new Node(this);}
+  createOscillator(){return new Node(this);}
+  createBuffer(ch,length){const data=new Float32Array(length);return {getChannelData:()=>data};}
+  resume(){this.resumes++;this.state='running';return Promise.resolve();}
+  close(){return Promise.resolve();}
+ }
+ const audio=new GameAudio({AudioContextClass:AudioMock,random:()=>.54});
+ assert.equal(audio.ctx,null);audio.effect('build');assert.equal(audio.ctx,null);
+ audio.setActive(true);assert.ok(audio.unlock());assert.equal(audio.ctx.resumes,1);
+ assert.equal(audio.master.gain.value,DEFAULT_VOLUME);
+ const mix={stream:1,traffic:.7,wind:1,birds:0,boats:1,bikes:0,skiers:0};
+ audio.update(mix);assert.ok(audio.layers.stream.gain.gain.value>0);assert.ok(audio.engineGain.gain.value>0);
+ const start=audio.ctx.started;audio.effect('build');assert.ok(audio.ctx.started>start);assert.ok(audio.ctx.stopped>0);
+ audio.effect('income');const coins=audio.ctx.started;audio.effect('income');assert.equal(audio.ctx.started,coins);
+ audio.ctx.currentTime+=1;audio.effect('income');assert.ok(audio.ctx.started>coins);
+ audio.setVolume(.25);assert.equal(audio.master.gain.value,.25);
+ audio.setEnabled(false);assert.equal(audio.master.gain.value,0);const muted=audio.ctx.started;
+ audio.effect('spring');audio.update(mix);assert.equal(audio.ctx.started,muted);
+ audio.setEnabled(true);audio.setActive(false);assert.equal(audio.master.gain.value,0);
+ const unsupported=new GameAudio({AudioContextClass:null});assert.equal(unsupported.available,false);assert.equal(unsupported.unlock(),false);
+ const disabled=new GameAudio({AudioContextClass:AudioMock,enabled:false});assert.equal(disabled.unlock(),false);assert.equal(disabled.ctx,null);
+});
+
+test('main page exposes sound mute and accessible volume control, served audio module imports correctly',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const html=await readFile(new URL('./public/index.html',import.meta.url),'utf8');
+ const game=await readFile(new URL('./public/game.js',import.meta.url),'utf8');
+ assert.match(html,/id="soundToggle"[^>]*aria-pressed=/);
+ assert.match(html,/label for="soundVolume"/);assert.match(html,/id="soundVolume" type="range"/);
+ assert.match(game,/document.addEventListener\('pointerdown',unlockSound/);
+ assert.match(game,/document.addEventListener\('visibilitychange',updateAudio/);
+ assert.match(game,/sound\.effect\(a\.kind\)/);
 });
