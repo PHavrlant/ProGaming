@@ -1,7 +1,7 @@
 import {MIN_RENT_PRICE,MAX_RENT_PRICE,rentalProducts,rentalPrice} from './world.js';
 
 export const PRICE_STEP=10;
-export const RATE_NAMES={boat:'Řeka',lake:'Jezero',bike:'Kola',ski:'Lyže'};
+export const RATE_NAMES={boat:'Řeka',lake:'Jezero',bike:'Kola',ski:'Lyže',expedition:'Expedice'};
 
 export function priceDraft(state,building){
  return Object.fromEntries(rentalProducts(building.type).map(type=>[type,rentalPrice(state,type,building.id)]));

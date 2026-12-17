@@ -1,1 +1,1 @@
-{"name":"pohoda-tycoon","version":"2.1.0","private":true,"type":"module","description":"Pohoda Tycoon – multiplayer outdoor tycoon","scripts":{"start":"node server.js","test":"node --test"},"engines":{"node":">=18"}}
+{"name":"pohoda-tycoon","version":"2.7.0","private":true,"type":"module","description":"Pohoda Tycoon – multiplayer outdoor tycoon","scripts":{"start":"node server.js","test":"node --test"},"engines":{"node":">=18"}}

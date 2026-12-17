@@ -8,7 +8,8 @@ function boatSetup(connected=true,withShuttle=true){
  const [a,b]=[idx(30,27),idx(27,38)];
  act(s,p,{kind:'build',i:idx(29,26),type:'boat'});
  // The same layout uses a short isolated access road until it is connected.
- act(s,p,{kind:'road',i:connected?idx(29,GATE_Z):idx(31,50),end:idx(29,23)});
+ if(connected)act(s,p,{kind:'road',i:idx(29,GATE_Z),end:idx(31,50)});
+ for(const [a,b] of [[idx(31,50),idx(31,36)],[idx(31,36),idx(30,24)],[idx(30,24),idx(29,23)]])act(s,p,{kind:'road',i:a,end:b});
  act(s,p,{kind:'build',i:idx(28,23),type:'parking'});
  if(withShuttle){
   act(s,p,{kind:'build',i:idx(28,22),type:'depot'});
@@ -176,7 +177,7 @@ test('real HTTP room API syncs two players and protects state',async()=>{
  try{
  const base='http://127.0.0.1:'+server.address().port;
  const call=async(url,data)=>{const r=await fetch(base+url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});return {status:r.status,...await r.json()}};
- const p=await call('/api/create',{name:'Alpha'});assert.equal(p.status,200);
+ const p=await call('/api/create',{name:'Alpha',size:N});assert.equal(p.status,200);
  const q=await call('/api/join',{name:'Beta',code:p.code});assert.equal(q.state.players.length,2);
  for(const player of q.state.players){assert.equal(player.stats.visits,0);assert.equal(player.stats.reviews,0);assert.equal(player.stats.days[0].day,q.state.day);}
  const built=await call('/api/action',{code:p.code,you:p.you,token:p.token,kind:'build',type:'bike',i:idx(14,33)});assert.equal(built.status,200);
@@ -358,10 +359,10 @@ test('multiplayer attractions compete for the same finite sport demand and revie
 
 function lakeSetup(){
  const s=createWorld(),p=player();s.players.push(p);
- act(s,p,{kind:'build',i:idx(35,52),type:'boat'});
- act(s,p,{kind:'road',i:idx(36,GATE_Z),end:idx(36,51)});
- act(s,p,{kind:'build',i:idx(35,54),type:'parking'});
- act(s,p,{kind:'route',type:'lake',i:idx(34,52),end:idx(27,48)});
+ act(s,p,{kind:'build',i:idx(36,51),type:'boat'});
+ act(s,p,{kind:'road',i:idx(38,GATE_Z),end:idx(38,50)});
+ act(s,p,{kind:'build',i:idx(37,51),type:'parking'});
+ act(s,p,{kind:'route',type:'lake',i:idx(34,51),end:idx(27,51)});
  return {s,p,r:s.routes[0]};
 }
 test('lake boat rental completes a closed cruise, returns the boat, reviews and pays without a shuttle',()=>{
@@ -369,7 +370,7 @@ test('lake boat rental completes a closed cruise, returns the boat, reviews and 
  assert.ok(lake.cells.length>25);assert.ok(lakeShore(s,r.path[0]));assert.ok(lakeRouteValid(s,r.path));
  assert.ok(r.path.every(i=>lake.cells.includes(i)));assert.equal(r.path.at(-1),r.path[0]);
  assert.ok(routeStats(s,r).active);assert.equal(demandType('lake'),'boat');
- assert.equal(routePath(s,'lake',idx(34,52),idx(30,27)),null);
+ assert.equal(routePath(s,'lake',r.path[0],idx(30,27)),null);
  const plan=tripOptions(s,r)[0];assert.ok(plan.toReturn);assert.equal(plan.toReturn.at(-1),s.buildings.find(b=>b.type==='boat').i);assert.equal(plan.depot,undefined);
  const phases=new Set(),reviewed=new Set(),paid=new Set();let reviewTick=null;
  for(let k=0;k<700;k++){
@@ -629,4 +630,339 @@ test('main page exposes sound mute and accessible volume control, served audio m
  assert.match(game,/document.addEventListener\('pointerdown',unlockSound/);
  assert.match(game,/document.addEventListener\('visibilitychange',updateAudio/);
  assert.match(game,/sound\.effect\(a\.kind\)/);
+});
+
+test('all map sizes and generated seeds preserve rivers, lakes, snow and independent room geometry',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ const worlds=MAP_SIZES.map(size=>createWorld(7,{size,mapSeed:987654}));
+ for(const s of worlds){
+  const g=geometry(s),w=flow(s),p=player();s.players.push(p);
+  assert.equal(s.heights.length,s.size**2);
+  assert.equal(g.publicRoad().length,s.size);
+  assert.equal(g.coords(w.rivers[0].at(-1))[1],s.size-1);
+  assert.ok(w.lakes.some(l=>l.cells.length>=9));
+  assert.ok(s.heights.some(h=>h>=s.snowline));
+  assert.deepEqual(s.heights,createWorld(99,{size:s.size,mapSeed:987654}).heights);
+  assert.notDeepEqual(s.heights,createWorld(7,{size:s.size,mapSeed:987655}).heights);
+  const a=g.idx(8,g.GATE_Z),b=g.idx(8,g.GATE_Z-4);
+  act(s,p,{kind:'road',i:a,end:b});
+  act(s,p,{kind:'build',i:g.idx(9,g.GATE_Z-4),type:'parking'});
+  assert.ok(roadToParking(s,s.buildings[0]));
+  const loop=routePath(s,'bike',g.idx(13,g.GATE_Z-10),g.idx(19,g.GATE_Z-10));
+  assert.ok(loop&&bikeLoopValid(loop,s.size));
+  act(s,p,{kind:'raise',i:g.idx(0,s.size-1),radius:2});
+ }
+ for(let k=0;k<15;k++)for(const s of worlds){advance(s);assert.equal(geometry(s).coords(flow(s).rivers[0].at(-1))[1],s.size-1);}
+ assert.throws(()=>createWorld(1,{size:10000}),/velikost/);
+ assert.throws(()=>createWorld(1,{mapSeed:-1}),/semínko/);
+});
+test('monuments require cumulative visits, have local owner-only demand bonuses, cap and can be demolished',async()=>{
+ const {MONUMENTS,monumentBonus,geometry}=await import('./public/world.js');
+ const s=createWorld(),p=player(),q=player('q');p.stats=createPlayerStats();q.stats=createPlayerStats();s.players.push(p,q);
+ const g=geometry(s),sites=[g.idx(8,50),g.idx(9,50),g.idx(10,50),g.idx(11,50)];
+ const r={id:101,type:'bike',owner:p.id,path:[g.idx(8,48),g.idx(9,48),g.idx(10,48)]};
+ const far={...r,path:[g.idx(60,40),g.idx(61,40),g.idx(62,40)]};
+ const base=demandWeight(s,r);
+ p.cash=20000;
+ for(const [k,type] of Object.keys(MONUMENTS).entries()){
+  const m=MONUMENTS[type];
+  p.stats.visits=m.unlock-1;
+  assert.throws(()=>act(s,p,{kind:'build',i:sites[k],type}),/Odemkne/);
+  const cash=p.cash;p.stats.visits=m.unlock;
+  act(s,p,{kind:'build',i:sites[k],type});assert.equal(p.cash,cash-m.cost);
+  assert.throws(()=>act(s,p,{kind:'build',i:g.idx(12,50),type}),/už máš/);
+ }
+ assert.equal(monumentBonus(s,r),.50);assert.equal(monumentBonus(s,far),0);assert.equal(monumentBonus(s,{...r,owner:q.id}),0);
+ assert.ok(Math.abs(demandWeight(s,r)/base-1.5)<1e-8);
+ act(s,p,{kind:'delete',i:sites[3]});assert.ok(Math.abs(monumentBonus(s,r)-.45)<1e-9);
+ act(s,p,{kind:'build',i:sites[3],type:'mountainTower'});assert.equal(monumentBonus(s,r),.50);
+});
+test('room API creates exact preview seeds and different sizes independently',async()=>{
+ const {geometry}=await import('./public/world.js');
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const base='http://127.0.0.1:'+server.address().port;
+  const call=async(url,data)=>{const r=await fetch(base+url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return {status:r.status,...await r.json()}};
+  const small=await call('/api/create',{name:'Small',size:60,mapSeed:123});
+  const large=await call('/api/create',{name:'Large',size:100,mapSeed:456});
+  assert.equal(small.status,200);assert.equal(large.status,200);
+  assert.deepEqual(small.state.heights,createWorld(1,{size:60,mapSeed:123}).heights);
+  const joined=await call('/api/join',{code:large.code,name:'Join',size:60,mapSeed:789});
+  assert.equal(joined.state.size,100);assert.equal(joined.state.mapSeed,456);assert.deepEqual(joined.state.heights,large.state.heights);
+  const auth=p=>({code:p.code,you:p.you,token:p.token});
+  const cell=geometry(100).idx(95,95);
+  assert.equal((await call('/api/action',{...auth(small),kind:'build',i:cell,type:'office'})).status,400);
+  assert.equal((await call('/api/action',{...auth(large),kind:'build',i:cell,type:'office'})).status,200);
+  assert.equal((await call('/api/action',{...auth(large),kind:'build',i:cell+1,type:'lookout'})).status,400);
+  assert.equal((await call('/api/create',{size:10000})).status,400);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+test('all new monument meshes and sized maps produce finite geometry and matching camera picks',async()=>{
+ const {geometry,MONUMENTS}=await import('./public/world.js');
+ const {Renderer}=await import('./public/render.js');
+ globalThis.window={devicePixelRatio:1,addEventListener(){}};globalThis.innerWidth=1400;globalThis.requestAnimationFrame=()=>{};
+ let buffers=[];
+ const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:()=>0,getAttribLocation:()=>1,createBuffer:()=>({}),bufferData:(target,v)=>buffers.push(v)},{get(t,k){return t[k]??(()=>{})}});
+ const render=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1400,height:800}),clientWidth:1400,clientHeight:800});
+ for(const size of [60,100,84]){
+  const s=createWorld(1,{size,mapSeed:123}),g=geometry(s),p=player();p.stats=createPlayerStats();p.stats.visits=300;p.cash=20000;s.players.push(p);
+  for(const [k,type] of Object.keys(MONUMENTS).entries()){const site=s.heights.findIndex((h,i)=>g.coords(i)[1]>size*.7&&!canBuild(s,type,i,p.id));assert.ok(site>=0);act(s,p,{kind:'build',i:site,type});}
+  render.setState(s);render.draw(1000);
+  assert.ok(buffers.at(-2).every(Number.isFinite));assert.ok(buffers.at(-1).every(Number.isFinite));
+  const x0=Math.round(size*.12),z0=Math.round(size*.83),i=g.idx(x0,z0),world=[x0-g.mid,s.heights[i],z0-g.mid],cam=render.camera(),d=world.map((v,k)=>v-cam.target[k]),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+  const x=(dot(d,cam.right)/cam.sx+1)*700,y=(1-dot(d,cam.up)/cam.sy)*400;
+  assert.equal(render.pick(x,y),i);
+ }
+});
+
+test('procedural generation produces geographically distinct valleys with usable lakes and drainage across many seeds',async()=>{
+ const {geometry,MAP_SIZES,DEFAULT_MAP_SIZE}=await import('./public/world.js');
+ assert.deepEqual(MAP_SIZES,[60,84,100]);assert.equal(DEFAULT_MAP_SIZE,84);
+ const seeds=[0,1,2,3,4,5,77,123,456,987654,0xdeadbeef,0xffffffff];
+ for(const size of MAP_SIZES){
+  const paths=new Set(),springs=new Set(),outlets=new Set(),lakeSizes=new Set(),snowSizes=new Set();
+  for(const seed of seeds){
+   const s=createWorld(1,{size,mapSeed:seed}),w=flow(s),g=geometry(s),river=w.rivers[0],lake=w.lakes.filter(l=>l.cells.length>=9);
+   assert.ok(s.heights.every(Number.isFinite));
+   assert.equal(g.coords(river.at(-1))[1],size-1);
+   assert.ok(lake.some(l=>l.level<s.snowline));
+   assert.ok(s.heights.filter(h=>h>=s.snowline).length>size);
+   assert.ok(g.publicRoad().filter(i=>!w.wet.has(i)).length>size*.8);
+   paths.add(river.join(','));springs.add(g.coords(s.springs[0])[0]);outlets.add(g.coords(river.at(-1))[0]);
+   lakeSizes.add(lake.reduce((sum,l)=>sum+l.cells.length,0));snowSizes.add(s.heights.filter(h=>h>=s.snowline).length);
+  }
+  assert.equal(paths.size,seeds.length);
+  assert.ok(springs.size>=6&&outlets.size>=6&&lakeSizes.size>=6&&snowSizes.size>=6);
+  const a=createWorld(1,{size,mapSeed:1}),b=createWorld(1,{size,mapSeed:2});
+  assert.ok(a.heights.filter((h,i)=>Math.abs(h-b.heights[i])>1).length>a.heights.length*.35);
+  const classic=createWorld(1,{size});
+  assert.notDeepEqual(a.heights,classic.heights);
+ }
+});
+
+test('room setup has enlarged size options and separate audio control in the artwork column',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const html=await readFile(new URL('./public/index.html',import.meta.url),'utf8');
+ assert.match(html,/<option value="84" selected>/);
+ assert.match(html,/<option value="100">/);
+ assert.ok(html.indexOf('id="soundVolume"')<html.indexOf('class="menu-form"'));
+ assert.match(html,/class="map-selects"/);
+});
+
+function expeditionSetup(seed=33){
+ const s=createWorld(seed),p=player();p.cash=50000;s.players.push(p);
+ act(s,p,{kind:'road',i:idx(10,GATE_Z),end:idx(10,55)});
+ act(s,p,{kind:'build',i:idx(11,55),type:'parking'});
+ act(s,p,{kind:'build',i:idx(12,55),type:'expedition'});
+ act(s,p,{kind:'route',type:'expedition',i:idx(13,54),end:idx(19,43)});
+ return {s,p,r:s.routes[0],base:s.buildings.find(b=>b.type==='expedition'),parking:s.buildings.find(b=>b.type==='parking')};
+}
+test('guided expeditions depart as one group per base, return to their start, charge once and review',async()=>{
+ const {EXPEDITION_CAPACITY,EXPEDITION_COST,rentalPrice}=await import('./public/world.js');
+ const {s,p,r,base,parking}=expeditionSetup();
+ assert.equal(rentalPrice(s,'expedition',base.id),240);assert.equal(routeStats(s,r).active,true);
+ assert.equal(routePath(s,'expedition',idx(13,54),idx(14,54)),null);
+ const paid=new Set(),reviewed=new Set(),groups=new Set();let largest=0,waited=false;
+ for(let k=0;k<1100;k++){
+  advance(s);
+  const hikers=s.tourists.filter(t=>t.type==='expedition'&&t.phase==='activity');
+  assert.ok(new Set(hikers.map(t=>t.groupId)).size<=1);
+  assert.ok(hikers.length<=EXPEDITION_CAPACITY);largest=Math.max(largest,hikers.length);
+  assert.ok(parkingUsed(s,parking.id)<=PARK_CAPACITY);
+  for(const t of s.tourists){
+   if(t.phase==='expeditionWaiting'){waited=true;assert.equal(t.paid,false);assert.equal(touristSpeed(t),0);}
+   if(t.phase==='activity'){
+    assert.equal(t.path[0],r.path[0]);assert.equal(t.path.at(-1),r.path[0]);
+    assert.deepEqual(t.path,[...r.path,...r.path.slice(0,-1).reverse()]);
+    assert.equal(t.paid,true);assert.equal(t.reviewed,false);groups.add(t.groupId);
+    assert.ok(hikers.every(h=>h.progress===t.progress));
+   }
+   if(t.paid)paid.add(t.id);
+   if(t.reviewed){assert.ok(t.finishedActivity);assert.equal(t.phase,'carOut');reviewed.add(t.id);}
+  }
+ }
+ assert.ok(waited&&largest>=2&&groups.size>=4);
+ assert.equal(p.expeditionTrips,groups.size);assert.equal(p.expeditionPassengers,paid.size);
+ assert.equal(p.expeditionRevenue,paid.size*240);assert.equal(p.stats.visits,paid.size);
+ assert.equal(p.total,paid.size*240);assert.equal(p.stats.reviews,reviewed.size);
+ assert.equal(reviewSummary(s,r).count,reviewed.size);
+ assert.ok(EXPEDITION_COST>0);
+});
+test('expedition price is adjustable and lost access cancels an active booking without new charges',()=>{
+ const {s,p,r,base}=expeditionSetup(33);
+ const before=demandWeight(s,r);
+ act(s,p,{kind:'price',i:base.i,buildingId:base.id,prices:{expedition:480}});
+ assert.equal(rentalPrice(s,'expedition',base.id),480);assert.ok(demandWeight(s,r)<before);
+ act(s,p,{kind:'price',i:base.i,buildingId:base.id,prices:{expedition:240}});
+ for(let k=0;k<500&&!s.tourists.some(t=>t.phase==='activity');k++)advance(s);
+ assert.ok(s.tourists.some(t=>t.phase==='activity'));const paid=p.total;
+ act(s,p,{kind:'delete',i:base.i});advance(s);
+ assert.equal(routeStats(s,r).active,false);assert.equal(s.tourists.length,0);assert.equal(p.total,paid);
+});
+test('expedition base, markers, waiting tourists and moving group draw finite 3D geometry',async()=>{
+ const {Renderer}=await import('./public/render.js');
+ globalThis.window={devicePixelRatio:1,addEventListener(){}};globalThis.innerWidth=1400;globalThis.requestAnimationFrame=()=>{};
+ let buffers=[];
+ const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:()=>0,getAttribLocation:()=>1,createBuffer:()=>({}),bufferData:(target,v)=>buffers.push(v)},{get(t,k){return t[k]??(()=>{})}});
+ const render=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1400,height:800}),clientWidth:1400,clientHeight:800});
+ const {s}=expeditionSetup();
+ for(let k=0;k<500&&!s.tourists.some(t=>t.phase==='expeditionWaiting');k++)advance(s);
+ assert.ok(s.tourists.some(t=>t.phase==='expeditionWaiting'));render.setState(s);render.draw(1000);
+ assert.ok(buffers.at(-2).every(Number.isFinite));assert.ok(buffers.at(-1).every(Number.isFinite));
+ for(let k=0;k<500&&!s.tourists.some(t=>t.phase==='activity');k++)advance(s);
+ assert.ok(s.tourists.some(t=>t.phase==='activity'));for(let k=0;k<8;k++)advance(s);
+ render.state=null;render.setState(s);render.draw(4000);
+ assert.ok(buffers.at(-1).length>0&&buffers.at(-1).every(Number.isFinite));
+});
+
+function sportBikeSetup(){
+ const s=createWorld(),p=player();s.players.push(p);
+ const a=idx(14,33),b=idx(22,35);
+ act(s,p,{kind:'build',i:a,type:'bike'});act(s,p,{kind:'road',i:idx(14,GATE_Z),end:idx(14,35)});
+ act(s,p,{kind:'build',i:idx(15,35),type:'parking'});
+ act(s,p,{kind:'route',i:a,end:b,type:'bike'});
+ return {s,p,r:s.routes[0]};
+}
+test('sport events on bike, river, lake and ski routes expire, preserve capacities, collect fees and rank real finishes',async()=>{
+ const {SPORT_EVENTS,EVENT_DURATION,sportEventType,sportEventForRoute,EVENT_COOLDOWN}=await import('./public/world.js');
+ for(const setup of [sportBikeSetup,boatSetup,lakeSetup,skiSetup]){
+  const {s,p,r}=setup(),spec=SPORT_EVENTS[sportEventType(r.type)],before=p.cash,normal=demandWeight(s,r);
+  act(s,p,{kind:'sportEvent',routeId:r.id});
+  const e=s.events[0];assert.equal(p.cash,before-spec.cost);assert.equal(e.endTick,EVENT_DURATION);
+  assert.ok(Math.abs(demandWeight(s,r)/normal-spec.boost)<1e-8);
+  assert.throws(()=>act(s,p,{kind:'sportEvent',routeId:r.id}),/probíhá/);
+  const eventPaid=new Set(),finished=new Set(),allPaid=new Set(),allLift=new Set(),allShuttle=new Set();
+  let bookingsAtEnd;
+  for(let k=0;k<EVENT_DURATION+250;k++){
+   advance(s);
+   if(s.tick===EVENT_DURATION)bookingsAtEnd=e.booked;
+   for(const t of s.tourists){
+    if(t.paid)allPaid.add(t.id);if(t.liftPaid)allLift.add(t.id);if(t.shuttlePaid)allShuttle.add(t.id);
+    if(t.eventId===e.id){if(t.eventPaid)eventPaid.add(t.id);if(t.eventCompleted)finished.add(t.id);}
+   }
+   for(const lot of s.buildings.filter(b=>b.type==='parking'))assert.ok(parkingUsed(s,lot.id)<=PARK_CAPACITY);
+  }
+  assert.ok(eventPaid.size>=2,r.type);assert.ok(finished.size>=2,r.type);assert.equal(e.booked,bookingsAtEnd);
+  assert.equal(e.status,'finished');assert.equal(sportEventForRoute(s,r),undefined);
+  assert.equal(e.paid,eventPaid.size);assert.equal(e.completed,finished.size);assert.equal(e.revenue,e.paid*spec.fee);
+  assert.equal(p.sportEventParticipants,eventPaid.size);assert.equal(p.sportEventCompleted,finished.size);
+  assert.equal(p.total,allPaid.size*ROUTES[r.type].price+allLift.size*LIFT_FEE+allShuttle.size*SHUTTLE_FEE+e.revenue);
+  assert.ok(e.reviews>0);assert.equal(e.results.length,spec.race?Math.min(3,e.completed):0);
+  assert.ok(e.results.every((q,i)=>q.seconds>0&&(!i||q.seconds>=e.results[i-1].seconds)));
+  assert.ok(s.tick>=e.finishedTick+EVENT_COOLDOWN);
+  console.log(r.type,'event',e.booked,e.completed,'net entry fees',e.revenue-e.cost);
+ }
+});
+test('sport event permission, infrastructure, duplicate and cooldown are enforced server-side',async()=>{
+ const {EVENT_COOLDOWN,EVENT_DURATION}=await import('./public/world.js');
+ const {s,p,r}=sportBikeSetup();const q=player('q');s.players.push(q);
+ assert.throws(()=>act(s,q,{kind:'sportEvent',routeId:r.id}),/majitel/);
+ assert.throws(()=>act(s,p,{kind:'sportEvent',routeId:123456}),/majitel/);
+ const cash=p.cash;p.cash=0;assert.throws(()=>act(s,p,{kind:'sportEvent',routeId:r.id}),/Nedostatek/);p.cash=cash;
+ act(s,p,{kind:'sportEvent',routeId:r.id});const e=s.events[0];
+ s.tick=EVENT_DURATION-1;advance(s);assert.equal(e.status,'finished');
+ assert.throws(()=>act(s,p,{kind:'sportEvent',routeId:r.id}),/herním dni/);
+ s.tick=e.finishedTick+EVENT_COOLDOWN;act(s,p,{kind:'sportEvent',routeId:r.id});
+ const e2=s.events.at(-1),lot=s.buildings.find(b=>b.type==='parking');act(s,p,{kind:'delete',i:lot.i});
+ assert.equal(e2.status,'cancelled');assert.equal(e2.finishedTick,s.tick);
+ const disconnected=boatSetup(false);assert.throws(()=>act(disconnected.s,disconnected.p,{kind:'sportEvent',routeId:disconnected.r.id}),/zprovozni/);
+ const expedition=expeditionSetup();assert.throws(()=>act(expedition.s,expedition.p,{kind:'sportEvent',routeId:expedition.r.id}),/nelze pořádat/);
+});
+test('all sporting event markers and participants render finite meshes',async()=>{
+ const {Renderer}=await import('./public/render.js');
+ globalThis.window={devicePixelRatio:1,addEventListener(){}};globalThis.innerWidth=1400;globalThis.requestAnimationFrame=()=>{};
+ let buffers=[];
+ const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:()=>0,getAttribLocation:()=>1,createBuffer:()=>({}),bufferData:(target,v)=>buffers.push(v)},{get(t,k){return t[k]??(()=>{})}});
+ const render=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1400,height:800}),clientWidth:1400,clientHeight:800});
+ for(const setup of [sportBikeSetup,boatSetup,lakeSetup,skiSetup]){
+  const {s,p,r}=setup();act(s,p,{kind:'sportEvent',routeId:r.id});
+  for(let i=0;i<256&&!s.tourists.some(t=>t.phase==='activity'&&t.eventPaid);i++)advance(s);
+  assert.ok(s.tourists.some(t=>t.phase==='activity'&&t.eventPaid),r.type);
+  render.state=null;render.setState(s);render.draw(1000);
+  assert.ok(buffers.at(-2).every(Number.isFinite));assert.ok(buffers.at(-1).length>0&&buffers.at(-1).every(Number.isFinite));
+ }
+});
+
+test('classic southern lowlands gently undulate while the highway and river outlet remain usable at every size',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ for(const size of [...MAP_SIZES,N]){
+  const s=createWorld(1,{size}),g=geometry(s),w=flow(s),road=g.publicRoad();
+  const dry=road.filter(i=>!w.wet.has(i)).map(i=>s.heights[i]);
+  assert.ok(dry.length>=size*.9);
+  assert.ok(new Set(dry.map(h=>h.toFixed(2))).size>15);
+  assert.ok(Math.max(...dry)-Math.min(...dry)>.25);
+  assert.ok(road.slice(1).every((i,k)=>Math.abs(s.heights[i]-s.heights[road[k]])<.75));
+  assert.equal(g.coords(w.rivers[0].at(-1))[1],size-1);
+  assert.ok(w.lakes.some(l=>l.cells.length>9));
+  const p=player();s.players.push(p);
+  const x=size-3,z=g.GATE_Z-1;act(s,p,{kind:'build',i:g.idx(x,z),type:'parking'});
+  assert.ok(roadToParking(s,s.buildings[0]));
+ }
+});
+
+test('server keeps exactly five newest ended sporting events per player, retains active events and independent cooldown',async()=>{
+ const {EVENT_DURATION,EVENT_COOLDOWN,EVENT_HISTORY_LIMIT,updateSportEvents,recentSportEvents,eventBuildReason}=await import('./public/world.js');
+ const {s,p,r}=sportBikeSetup();p.cash=100000;
+ const q=player('q');s.players.push(q);
+ // Seven distinct route ids, sharing the same valid fixture geometry.
+ const routes=[r,...Array.from({length:6},()=>({...r,id:s.nextId++}))];
+ s.routes=routes;s.version++;
+ for(const route of routes)act(s,p,{kind:'sportEvent',routeId:route.id});
+ const firstId=s.events[0].id,firstRoute=routes[0];
+ s.tick=5;const runningRoute={...r,id:s.nextId++};s.routes.push(runningRoute);s.version++;
+ act(s,p,{kind:'sportEvent',routeId:runningRoute.id});const runningId=s.events.at(-1).id;
+ // Out-of-order completion: completion time, not insertion order, determines history.
+ s.events.push(...[9,15,12,16,14,13].map((finishedTick,k)=>({id:900+k,owner:q.id,route:800+k,status:k===1?'cancelled':'finished',finishedTick,endTick:finishedTick})));
+ const total=p.sportEvents,cost=p.sportEventCost;
+ s.tick=EVENT_DURATION;updateSportEvents(s);
+ assert.equal(recentSportEvents(s,p.id).length,EVENT_HISTORY_LIMIT);
+ assert.deepEqual(recentSportEvents(s,q.id).map(e=>e.finishedTick),[16,15,14,13,12]);
+ assert.equal(s.events.filter(e=>e.owner===p.id&&e.status==='finished').length,5);
+ assert.equal(s.events.filter(e=>e.owner===q.id).length,5);
+ assert.ok(s.events.some(e=>e.id===runningId&&e.status==='active'));
+ assert.ok(!s.events.some(e=>e.id===firstId));
+ assert.match(eventBuildReason(s,firstRoute,p.id),/herním dni/);
+ assert.equal(p.sportEvents,total);assert.equal(p.sportEventCost,cost);
+ s.tick=EVENT_DURATION+EVENT_COOLDOWN;updateSportEvents(s);
+ assert.equal(eventBuildReason(s,firstRoute,p.id),'');
+ assert.equal(recentSportEvents(s,p.id).length,5);
+ assert.equal(s.eventCooldowns[firstRoute.id],undefined);
+});
+
+test('classic lake starts farther south, giving a longer river before entering the main lake',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ const previous={60:36,66:41,84:52,100:61};
+ for(const size of [...MAP_SIZES,N]){
+  const s=createWorld(1,{size}),g=geometry(s),w=flow(s);
+  const lake=[...w.lakes].sort((a,b)=>b.cells.length-a.cells.length)[0];
+  const cells=new Set(lake.cells),entry=w.rivers[0].findIndex(i=>cells.has(i));
+  assert.ok(entry>=previous[size]+5);
+  assert.ok(lake.cells.length>60);
+  assert.ok(Math.min(...lake.cells.map(i=>g.coords(i)[1]))>(size-1)*.70);
+  assert.ok(g.publicRoad().filter(i=>w.wet.has(i)).length<=2);
+ }
+});
+
+test('returning expedition customers depart individually at two-tick intervals without waiting penalties',()=>{
+ const {s,p,parking}=expeditionSetup();
+ const byGroup=new Map(),seen=new Set();let waiting=false,checked=false;
+ for(let k=0;k<1100;k++){
+  advance(s);
+  for(const t of s.tourists){
+   if(t.phase==='expeditionDeparture'){
+    waiting=true;assert.equal(touristSpeed(t),0);assert.ok(t.finishedActivity);
+    assert.equal(t.reviewed,false);assert.equal(t.progress,0);
+    assert.ok(parkingUsed(s,parking.id)>0);
+   }
+   if(t.phase==='carOut'&&!seen.has(t.id)){
+    seen.add(t.id);assert.equal(t.departureTick,s.tick);assert.equal(t.progress,0);assert.ok(t.reviewed);
+    const prev=byGroup.get(t.groupId);
+    if(prev!==undefined){assert.equal(s.tick-prev,2);checked=true;}
+    byGroup.set(t.groupId,s.tick);
+   }
+  }
+  assert.ok(parkingUsed(s,parking.id)<=PARK_CAPACITY);
+ }
+ assert.ok(waiting&&checked);assert.ok(Object.keys(s.expeditionDepartureTicks).length<=1);
+ assert.equal(p.stats.reviews,seen.size);
 });

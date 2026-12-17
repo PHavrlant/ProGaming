@@ -1,10 +1,11 @@
 // Original, lightweight procedural audio; no samples, downloads or music assets.
 // All audio is local, so volume never affects other players or game logic.
-import {N,coords} from './world.js';
+import {geometry} from './world.js';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const DEFAULT_VOLUME=.45;
 export function soundMix(s,water,target=[0,5,0],zoom=1){
- const mid=(N-1)/2,cx=target[0]+mid,cz=target[2]+mid;
+ const {N,mid,coords}=geometry(s);
+ const cx=target[0]+mid,cz=target[2]+mid;
  const radius=clamp(23/Math.sqrt(Math.max(.65,zoom)),9,29);
  const attenuation=(x,z)=>Math.max(0,1-Math.hypot(x-cx,z-cz)/radius)**2;
  let stream=0,traffic=0,boats=0,bikes=0,skiers=0;
@@ -133,6 +134,7 @@ export class GameAudio {
   if(kind==='raise'||kind==='lower'){this.noiseBurst('lowpass',440,.20,.23);this.tone(125,68,.19,.075,0,'triangle');return;}
   if(kind==='spring'){this.noiseBurst('bandpass',1400,.45,.28);this.tone(500,860,.16,.05);return;}
   if(kind==='delete'){this.noiseBurst('lowpass',690,.21,.23);this.tone(190,75,.18,.07,0,'triangle');return;}
+  if(kind==='sportEvent'){this.tone(523,523,.15,.045);this.tone(659,659,.16,.045,.13);this.tone(784,784,.25,.05,.27);return;}
   if(kind==='price'){this.tone(540,730,.12,.045);return;}
   if(['build','road','route','lift'].includes(kind)){
    this.noiseBurst('bandpass',740,.08,.28);this.tone(175,105,.09,.08,0,'triangle');

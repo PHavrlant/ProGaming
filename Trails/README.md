@@ -1,4 +1,4 @@
-# POHODA TYCOON v2.1
+# POHODA TYCOON v2.7
 
 Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni sdílejí jednu horskou krajinu, každý vede vlastní cestovní kancelář a má vlastní rozpočet. Nepotřebuje žádné externí knihovny, CDN ani registraci.
 
@@ -18,6 +18,35 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 - Pro vzdálené hraní přes internet je potřeba hostovat Node.js server na veřejně dostupném serveru (ideálně za HTTPS). Samotný HTML soubor nebo kód místnosti nestačí.
 - Port lze nastavit proměnnou `PORT`. Server poslouchá na všech síťových rozhraních. Případně je třeba povolit přístup pro Node.js ve firewallu.
 - Pro sólo hru jednoduše založ vlastní místnost.
+
+## Novinky v2.7
+- Jezero v původní krajině začíná dále po proudu a vodácká řeka je před jezerem delší na všech třech velikostech mapy. Náhodný generátor se nemění.
+- Po návratu vedené expedice odjíždějí auta účastníků postupně, s rozestupem jedné sekundy (dva serverové kroky). Parkovací místo se uvolní a hodnocení zobrazí až při odjezdu.
+
+## Novinky v2.6
+- Spodní část původní krajiny má jemné zvlnění a plynulejší přechod do údolí. Příjezdová silnice, ústí řeky a místa pro stavby zůstávají.
+- Server uchovává jen pět posledních ukončených (i zrušených) sportovních akcí každého hráče. Rozběhnuté akce, celkové statistiky a jednodenní pauza mezi akcemi zůstávají zachovány.
+
+## Novinky v2.5
+- Nová karta Akce: cyklistické závody na cyklookruzích (organizace 320 Kč, startovné 80 Kč), vodácké festivaly na řekách i jezerech (380 Kč / 90 Kč), lyžařské poháry na provozuschopných sjezdovkách (450 Kč / 110 Kč).
+- Akce trvá čtyři herní dny (128 sekund skutečného běhu serveru) a přináší vyšší zájem a častější rezervace. Přihlášení účastníci dojedou i po uzávěrce. Další akci na stejné trase lze uspořádat po jednom herním dni. Zůstává omezení kapacitou parkovišť, svozu a lanovek.
+- Závody/poháry mají formát individuálních časovek, s reálným časem jízdy a nejrychlejší trojicí. Vodácký festival sleduje počet dokončených plaveb. Na mapě se objeví barevné brány a účastníci mají barvu akce.
+- Aktuální i dokončené akce ukazují registrace, tržby ze startovného, náklady, bilanci, výsledky a hodnocení. Bilance nezahrnuje běžné půjčovné ani provozní výdaje; ty se účtují jako dříve. Neprůjezdná trasa nebo zničené zázemí akci zruší. 
+
+## Novinky v2.4
+- Velikosti map: 60 × 60, 84 × 84 a 100 × 100 polí.
+- Vedené expedice: postav expediční základnu (700 Kč), napoj parkoviště a v kartě Doprava vyber Vedenou expedici. Vyber start do 4,2 pole od základny a cíl 4–32 polí od startu na suchém průchodném terénu; návrat po stejné trase. Cena stavby 22 Kč za pole.
+- Jedna základna má jednoho průvodce. Turisté přijedou, počkají na skupinu a vyrazí v počtu do 4 osob. Při slabém zájmu průvodce vyrazí i s jediným turistou. Cena 240 Kč za osobu (měnitelná), průvodce stojí 40 Kč za výpravu. Hodnotí se trasa, čekání a cena. Výpravy i tržby jsou v Přehledu.
+
+## Novinky v2.3
+- Malá mapa 54 × 54, střední 84 × 84 (o 62 % více plochy než dříve), velká 108 × 108 (o 92 % více plochy než dříve).
+- Náhodný generátor už nepoužívá pouze obměnu základní krajiny. Tvoří různé tvary údolí, meandry a polohy pramene i ústí, samostatné horské masivy a různě velká jezera. Náhled odpovídá výsledné mapě místnosti.
+- Hlasitost je v levé části hlavního menu (na mobilu v horním obrazovém panelu); výběr krajiny a velikosti je vedle sebe.
+- Příklady se souřadnicemi níže jsou ze staré klasické mapy 66 × 66. Pro novou klasickou mapu souřadnice přepočítej podle rozměru; u generované mapy vyber místa podle skutečného terénu.
+
+## Novinky v2.2
+- Při zakládání místnosti si vyber mapu 54 × 54, 66 × 66 nebo 78 × 78 polí. Náhodný generátor nabízí nový náhled před založením místnosti; všichni spoluhráči dostanou totožnou mapu. Příklady v tomto návodu platí pro původní střední mapu.
+- Monumenty najdeš v panelu Stavby. Odemykají se podle celkového počtu platících návštěvníků: rozhledna (30, +10 % v okruhu 8 polí), vyhlídková plošina (75, +15 % / 10 polí), větrný mlýn (150, +20 % / 12 polí) a horská věž (300, +25 % / 14 polí). Každý lze postavit jednou za hráče; posilují zájem o vlastní blízké trasy, součet nejvýše +50 %. Zaplavený monument bonus neposkytuje.
 
 ## Novinky v2.1
 - Mapa je nyní 66 × 66 polí (+6,3 % plochy oproti v2.0). Hlavní silnice je na řádku 64; příklady níže jsou upravené pro její novou polohu.
@@ -93,7 +122,7 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 ### Ověřený příklad vodáckého areálu
 Pro první vodáckou trasu lze použít tyto souřadnice (v detailu mapy se počítají od 1):
 1. Půjčovna lodí na 30 / 27.
-2. Silnice od 30 / 64 (hlavní silnice) do 30 / 24.
+2. Silnice od 30 / 64 (hlavní silnice) přes 32 / 51, 32 / 37 a 31 / 25 do 30 / 24. Postav každý úsek zvlášť.
 3. Parkoviště na 29 / 24.
 4. Minibus + přívěs (depo) na 29 / 23.
 5. Silniční odbočka od 32 / 37 do 31 / 37.
@@ -117,10 +146,10 @@ Bez lanovky nebo parkování s příjezdem není sjezdovka v provozu. Příklad 
 4. Cyklostezka: klikni na start 15 / 34, potom na bod 20 / 35. Návrat se automaticky uzavře.
 
 ### Ověřený příklad jezerního areálu
-1. Půjčovna lodí na 36 / 53.
-2. Silnice od 37 / 64 do 37 / 52.
-3. Parkoviště na 36 / 55.
-4. V Doprava zvol „Projížďka po jezeře“, klikni na nástup 35 / 53 a potom na bod 28 / 49.
+1. Půjčovna lodí na 37 / 52.
+2. Silnice od 39 / 64 do 39 / 51.
+3. Parkoviště na 38 / 52.
+4. V Doprava zvol „Projížďka po jezeře“, klikni na nástup 35 / 52 a potom na bod 28 / 52.
 
 Turisté se automaticky vrátí na původní břeh, vrátí loď a ohodnotí výlet u auta. Příklad nevyžaduje minibus.
 

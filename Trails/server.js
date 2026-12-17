@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import crypto from 'node:crypto';
-import {N,TYPES,ROUTES,ROAD,COLOR,createWorld,canBuild,routePath,dist,coords,idx,inside,advance,flow,roadPath,roadNetwork,refreshBoatRoutes,syncShuttles,liftPath,liftCost,routeUnits,rentalProducts,defaultRentalPrices,MIN_RENT_PRICE,MAX_RENT_PRICE,createPlayerStats} from './public/world.js';
+import {startSportEvent,updateSportEvents,geometry,MAP_SIZES,DEFAULT_MAP_SIZE,N,TYPES,ROUTES,ROAD,COLOR,createWorld,canBuild,routePath,dist,coords,idx,inside,advance,flow,roadPath,roadNetwork,refreshBoatRoutes,syncShuttles,liftPath,liftCost,routeUnits,rentalProducts,defaultRentalPrices,MIN_RENT_PRICE,MAX_RENT_PRICE,createPlayerStats} from './public/world.js';
 const root=path.join(path.dirname(fileURLToPath(import.meta.url)),'public');
 export const rooms=new Map();
 const id=()=>crypto.randomBytes(12).toString('hex');
@@ -14,18 +14,20 @@ function addPlayer(room,name){
  room.tokens.set(p.id,id());
  return p;
 }
-function makeRoom(name){let c;do{c=code()}while(rooms.has(c));let room={code:c,s:createWorld(crypto.randomBytes(4).readUInt32LE(0)),tokens:new Map(),touched:Date.now()};rooms.set(c,room);return {room,p:addPlayer(room,name)};}
+function makeRoom(name,options={}){let c;do{c=code()}while(rooms.has(c));let room={code:c,s:createWorld(crypto.randomBytes(4).readUInt32LE(0),options),tokens:new Map(),touched:Date.now()};rooms.set(c,room);return {room,p:addPlayer(room,name)};}
 const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 const view=(room,p)=>({code:room.code,you:p.id,token:room.tokens.get(p.id),state:room.s});
 const fail=(msg)=>{throw new Error(msg)};
-function valid(i){return Number.isInteger(i)&&i>=0&&i<N*N;}
+function valid(i,size){return Number.isInteger(i)&&i>=0&&i<size*size;}
 export function act(s,p,a){
+ if(a.kind==='sportEvent'){startSportEvent(s,p,a.routeId);s.version++;return;}
+ const {N,coords,idx,inside}=geometry(s);
  const i=a.i;
  if(!['build','route','road','lift','raise','lower','spring','delete','price'].includes(a.kind))fail('Neznámá akce.');
- if(!valid(i))fail('Neplatné místo.');
+ if(!valid(i,N))fail('Neplatné místo.');
  const pay=cost=>{if(p.cash<cost)fail('Nedostatek peněz.');p.cash-=cost;};
  if(a.kind==='build'){
-  const why=canBuild(s,a.type,i);if(why)fail(why);pay(TYPES[a.type].cost);
+  const why=canBuild(s,a.type,i,p.id);if(why)fail(why);pay(TYPES[a.type].cost);
   const rates=defaultRentalPrices(a.type);s.buildings.push({id:s.nextId++,owner:p.id,type:a.type,i,...(Object.keys(rates).length?{prices:rates}:{})});
  }else if(a.kind==='price'){
   const b=s.buildings.find(q=>q.i===i&&q.id===a.buildingId);
@@ -37,20 +39,20 @@ export function act(s,p,a){
   }
   b.prices={...defaultRentalPrices(b.type),...b.prices,...prices};
  }else if(a.kind==='route'){
-  if(!valid(a.end))fail('Neplatný konec trasy.');
-  const found=routePath(s,a.type,i,a.end);if(!found||found.length<3)fail(a.type==='lake'?'Vyber nástup u břehu a vzdálenější bod na stejném jezeře.':a.type==='bike'?'Uzavřený cyklookruh nelze vytvořit. Zkus jiné body na mírném terénu (4–23 polí od sebe).':'Trasu nelze propojit. Vyber jiné body (nejméně 3 pole).');
+  if(!valid(a.end,N))fail('Neplatný konec trasy.');
+  const found=routePath(s,a.type,i,a.end);if(!found||found.length<3)fail(a.type==='lake'?'Vyber nástup u břehu a vzdálenější bod na stejném jezeře.':a.type==='bike'?'Uzavřený cyklookruh nelze vytvořit. Zkus jiné body na mírném terénu (4–23 polí od sebe).':a.type==='expedition'?'Vyber suchý průchodný cíl expedice 4–32 polí od nástupu.':'Trasu nelze propojit. Vyber jiné body (nejméně 3 pole).');
   if(routeUnits(a.type,found)>55)fail('Trasa je příliš dlouhá. Rozděl ji na kratší úseky.');
   if(s.routes.some(r=>r.owner===p.id&&r.type===a.type&&r.path.some((q,k)=>k>0&&found.includes(q)&&found.includes(r.path[k-1]))))fail('Trasa se překrývá s již existující vlastní trasou.');
   pay(routeUnits(a.type,found)*ROUTES[a.type].cost);s.routes.push({id:s.nextId++,owner:p.id,type:a.type,path:found,anchors:[i,a.end]});
  }else if(a.kind==='road'){
-  if(!valid(a.end))fail('Neplatný konec silnice.');
+  if(!valid(a.end,N))fail('Neplatný konec silnice.');
   const found=roadPath(s,i,a.end);if(!found||found.length<2)fail('Silnici nelze propojit. Zkus mírnější svah.');
   if(found.length>75)fail('Silnice je příliš dlouhá. Rozděl ji na úseky.');
   const graph=roadNetwork(s),fresh=found.slice(1).some((j,k)=>!graph.get(found[k])?.has(j));
   if(!fresh)fail('Tady už silnice vede.');
   pay(found.length*ROAD.cost);s.roads.push({id:s.nextId++,owner:p.id,path:found});
  }else if(a.kind==='lift'){
-  if(!valid(a.end))fail('Neplatná horní stanice.');
+  if(!valid(a.end,N))fail('Neplatná horní stanice.');
   const found=liftPath(s,i,a.end);if(!found)fail('Lanovka potřebuje dvě volné zasněžené stanice, dolní níže než horní (3–27 polí).');
   pay(liftCost(found));s.lifts.push({id:s.nextId++,owner:p.id,bottom:i,top:a.end,path:found});
  }else if(a.kind==='spring'){
@@ -76,14 +78,14 @@ export function act(s,p,a){
    else {let road=s.roads.find(r=>r.owner===p.id&&r.path.includes(i));if(!road)fail('Na tomto místě nemáš stavbu, trasu ani silnici.');s.roads=s.roads.filter(q=>q!==road);p.cash+=Math.floor(road.path.length*ROAD.cost*.3);}
   }
  }
- s.version++;syncShuttles(s);
+ s.version++;syncShuttles(s);updateSportEvents(s);
 }
 async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>10000)fail('Příliš velký požadavek.');}return JSON.parse(raw||'{}');}
 export const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname.startsWith('/api/')){
-   if(req.method==='POST'&&url.pathname==='/api/create'){let a=await body(req);let {room,p}=makeRoom(a.name);return send(res,200,view(room,p));}
+   if(req.method==='POST'&&url.pathname==='/api/create'){let a=await body(req);let {room,p}=makeRoom(a.name,{size:a.size??DEFAULT_MAP_SIZE,mapSeed:a.mapSeed??null});return send(res,200,view(room,p));}
    if(req.method==='POST'&&url.pathname==='/api/join'){
     const a=await body(req),room=rooms.get(String(a.code).trim().toUpperCase());if(!room)return send(res,404,{error:'Místnost neexistuje.'});
     if(room.s.players.length>=6)return send(res,409,{error:'Místnost je plná (6 hráčů).'});

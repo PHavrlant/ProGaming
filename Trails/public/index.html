@@ -10,7 +10,7 @@
 <aside class="control panel">
  <div class="panel-top"><span class="dot"></span><span id="companyName">Tvoje kancelář</span><button id="collapse" class="mini" aria-label="Sbalit panel">−</button></div>
  <div id="panelBody">
- <nav id="tabs"><button class="active" data-tab="build">⌂<span>Stavby</span></button><button data-tab="route">↝<span>Doprava</span></button><button data-tab="terrain">⛰<span>Terén</span></button><button data-tab="overview">◫<span>Přehled</span></button></nav>
+ <nav id="tabs"><button class="active" data-tab="build">⌂<span>Stavby</span></button><button data-tab="route">↝<span>Doprava</span></button><button data-tab="terrain">⛰<span>Terén</span></button><button data-tab="events">🏆<span>Akce</span></button><button data-tab="overview">◫<span>Přehled</span></button></nav>
  <div class="panel-content" id="tools"></div>
  <div class="panel-footer"><button id="inspect" class="secondary active">⌖ Prozkoumat</button><button id="remove" class="secondary">× Zbourat</button></div>
  </div>
@@ -27,29 +27,34 @@
 </div>
 <div id="detail" class="detail panel" hidden></div>
 </main>
-<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v2.1</b></span></footer>
+<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v2.7</b></span></footer>
 </div>
 <div id="menu" class="overlay">
 <div class="menu-card">
 <div class="menu-art">
   <div class="mountain m1"></div><div class="mountain m2"></div><div class="mountain m3"></div><div class="sun"></div>
   <div class="menu-brand"><div class="menu-emblem">▲<span>∿</span></div><h1>POHODA<br><em>TYCOON</em></h1><p>Vytvoř vlastní ráj pro dobrodruhy.</p></div>
-  <div class="menu-tags"><span>3D LOW POLY</span><span>1–6 HRÁČŮ</span></div>
+  <div class="menu-art-bottom"><div class="menu-tags"><span>3D LOW POLY</span><span>1–6 HRÁČŮ</span></div><div class="audio-settings"><label for="soundVolume">Hlasitost zvuků <output id="soundPercent">45 %</output></label><input id="soundVolume" type="range" min="0" max="100" step="5" value="45"></div></div>
 </div>
 <div class="menu-form"><h2>Vítej v horách</h2><p>Vybuduj kancelář, naplánuj dobrodružství a proměň údolí v turistickou destinaci.</p>
 <label for="name">Název tvé kanceláře</label><input id="name" maxlength="22" value="Pohoda Tours" placeholder="Např. Pohoda Tours" autocomplete="nickname">
+<div class="map-options">
+ <div class="map-selects"><div><label for="mapSize">Velikost údolí</label><select id="mapSize"><option value="60">Malá · 60 × 60</option><option value="84" selected>Střední · 84 × 84</option><option value="100">Velká · 100 × 100</option></select></div>
+ <div><label for="mapMode">Krajina</label><select id="mapMode"><option value="classic">Původní údolí</option><option value="generated">Náhodně generovaná</option></select></div></div>
+ <div class="map-preview-row"><canvas id="mapPreview" width="156" height="156" aria-label="Náhled vybrané mapy"></canvas><div><button id="generateMap" class="join" type="button">↻ Vygenerovat mapu</button><small id="mapSeedLabel">Původní krajina</small><small>Sníh, voda a hlavní silnice v náhledu.</small></div></div>
+</div>
 <button id="create" class="primary">Vytvořit údolí <span>→</span></button>
 <div class="or"><span></span> nebo se připoj <span></span></div>
 <label for="joinCode">Kód místnosti</label><div class="join-row"><input id="joinCode" maxlength="6" placeholder="ABC123" style="text-transform:uppercase"><button id="join" class="join">Připojit</button></div>
 <div id="menuError" class="error" role="alert"></div>
 <button id="resume" class="resume" hidden>← Zpět do hry</button>
-<div class="audio-settings"><label for="soundVolume">Hlasitost zvuků <output id="soundPercent">45 %</output></label><input id="soundVolume" type="range" min="0" max="100" step="5" value="45"></div>
+
 <small class="menu-note">Založ místnost i pro sólovou hru. Ostatním pošli kód místnosti.</small>
 </div></div>
 </div>
 <dialog id="priceDialog" class="price-dialog" aria-labelledby="priceHeading">
  <form id="priceForm">
-  <h2 id="priceHeading">Ceník půjčovny</h2>
+  <h2 id="priceHeading">Ceník služeb</h2>
   <p id="priceName"></p>
   <div id="priceInputs"></div>
   <p class="price-note">Každý stisk − nebo + změní cenu o 10 Kč. Ceny platí pro nové rezervace. Vyšší cena může snížit zájem i hodnocení. Svoz a lanovka mají pevné jízdné.</p>
