@@ -1,4 +1,4 @@
-# POHODA TYCOON v3.2
+# POHODA TYCOON v3.4
 
 Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni sdílejí jednu horskou krajinu, každý vede vlastní cestovní kancelář a má vlastní rozpočet. Nepotřebuje žádné externí knihovny, CDN ani registraci.
 
@@ -18,6 +18,18 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 - Pro vzdálené hraní přes internet je potřeba hostovat Node.js server na veřejně dostupném serveru (ideálně za HTTPS). Samotný HTML soubor nebo kód místnosti nestačí.
 - Port lze nastavit proměnnou `PORT`. Server poslouchá na všech síťových rozhraních. Případně je třeba povolit přístup pro Node.js ve firewallu.
 - Pro sólo hru jednoduše založ vlastní místnost.
+
+## Novinky v3.4
+- V úvodním menu vedle hlasitosti je volba kvality grafiky: **Nízká / Střední / Vysoká**. Lze přepnout i v rozehrané místnosti přes tlačítko menu a vrátit se do hry bez restartu.
+- Nízká: bez stínů, redukovaná vegetace, méně detailní geometrie a jednoduché vlnění, nižší rozlišení 3D plátna. Střední: menší stínová textura, vyvážené rozlišení a detaily. Vysoká: zachová detailní grafiku v3.3.
+- Výchozí volba je nízká na telefonu/dotykovém zařízení, vysoká na běžném počítači. Volba se ukládá do prohlížeče nezávisle na místnosti. Herní mapa, kamera, simulace, ceny i ostatní hráči se přepnutím nemění.
+
+## Novinky v3.3
+- Grafická úprava při zachování původní low-poly stylizace a všech herních pravidel. Přirozenější vegetační zóny, skupiny vyšších jehličnanů a listnatých stromů, kameny, skalnaté svahy a jemnější sněhové přechody.
+- Samostatný materiál vody s mělkými tyrkysovými břehy, hlubší modrou, animovaným vlněním a stopami za kajaky.
+- Měkké směrové stíny okolních objektů se přepočítávají jen při změně scény; na zařízeních bez potřebné podpory se hra zobrazí bez stínů. Na mobilu se používá menší stínová textura.
+- Detailnější fasády půjčoven a penzionů, okna, dřevěné obložení, lodě vystavené před půjčovnou, barevné osvětlení a obloha ve FPS. Úvodní obrazovka využívá render vlastní krajiny, nikoliv externí obrázek.
+- Rozložení map, fyzika vody, stavění, ekonomika, multiplayer a ovládání zůstávají stejné.
 
 ## Novinky v3.2
 - Výchozí jezero je opět o něco menší (na střední mapě asi o 10 %), stále má otevřený odtok na jižním okraji a je dost velké pro jezerní půjčovnu.

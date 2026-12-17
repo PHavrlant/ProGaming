@@ -1,13 +1,24 @@
 import {recentSportEvents,SPORT_EVENTS,EVENT_DURATION,sportEventType,sportEventForRoute,eventBuildReason,geometry,MONUMENTS,N,DEFAULT_MAP_SIZE,EXPEDITION_CAPACITY,EXPEDITION_COST,TYPES,ROUTES,createWorld,flow,snowy,routePath,routeStats,canBuild,ROAD,roadPath,roadNetwork,parkingUsed,PARK_CAPACITY,roadToParking,SHUTTLE_CAPACITY,SHUTTLE_FEE,SHUTTLE_COST,SHUTTLE_LABELS,LIFT,LIFT_CAPACITY,LIFT_FEE,liftPath,liftCost,liftRiders,liftQueue,routeUnits,lakeShore,rentalType,rentalProducts,rentalPrice,MIN_RENT_PRICE,MAX_RENT_PRICE} from './world.js';
-import {Renderer} from './render.js';
+import {Renderer,terrainPalette} from './render.js';
+import {defaultQuality,readQuality,storeQuality,isQuality} from './graphics.js';
 import {statisticsHtml} from './statistics.js';
 import {priceDraft,stepRentalPrice,priceSteppersHtml,RATE_NAMES} from './pricing.js';
 import {GameAudio,soundMix,DEFAULT_VOLUME} from './audio.js';
 const $=id=>document.getElementById(id);
-let renderer;
-try{renderer=new Renderer($('map'))}catch(e){$('menuError').textContent='Pro zobrazení hry je nutné aktivní WebGL: '+e.message;throw e}
+let renderer,graphicQuality=defaultQuality();
+try{graphicQuality=readQuality(window.localStorage,graphicQuality);}catch{}
+try{renderer=new Renderer($('map'),{quality:graphicQuality})}catch(e){$('menuError').textContent='Pro zobrazení hry je nutné aktivní WebGL: '+e.message;throw e}
 let state=createWorld(undefined,{size:DEFAULT_MAP_SIZE}),session=null,tab='build',mode={kind:'inspect'},start=null,radius=1,busy=false,polling=false,selected=null,noticeTimer,tabStamp='';
 renderer.setState(state);
+// This setting is local to the device and does not change the room, map,
+// camera, or tourist simulation. The same menu is available during play.
+$('graphicsQuality').value=graphicQuality;
+$('graphicsQuality').addEventListener('change',()=>{
+ const next=$('graphicsQuality').value;
+ if(!isQuality(next)){$('graphicsQuality').value=graphicQuality;return;}
+ renderer.setQuality(next);graphicQuality=next;
+ try{storeQuality(window.localStorage,graphicQuality);}catch{}
+});
 const fmt=x=>Math.round(x).toLocaleString('cs-CZ');
 const money=x=>fmt(x)+' Kč';
 const coords=i=>geometry(state).coords(i),dist=(a,b)=>geometry(state).dist(a,b);
@@ -90,8 +101,9 @@ function previewMap(){
  for(let z=0;z<size;z++)for(let x=0;x<size;x++){
   const i=g.idx(x,z),h=s.heights[i];
   const north=s.heights[g.idx(x,Math.max(0,z-1))],west=s.heights[g.idx(Math.max(0,x-1),z)];
-  const shade=Math.max(-13,Math.min(13,(h-north+h-west)*12)),level=Math.min(1,h/10);
-  ctx.fillStyle=z===g.GATE_Z?'#626c70':water.wet.has(i)?(lakeCells.has(i)?'#398ba9':'#43b0cc'):h>=s.snowline?'hsl(160 20% '+(88+shade*.5)+'%)':'hsl('+(82+level*55)+' '+(34-level*17)+'% '+(58-level*20+shade)+'%)';
+  const slope=Math.hypot(h-north,h-west),shade=Math.max(.76,Math.min(1.14,1+(h-north+h-west)*.13));
+  const color=terrainPalette(h,x-g.mid,z-g.mid,slope,s.snowline).map(v=>Math.round(Math.max(0,Math.min(1,v*shade))*255));
+  ctx.fillStyle=z===g.GATE_Z?'#4a5355':water.wet.has(i)?(lakeCells.has(i)?'#3f9eaa':'#54c0b9'):'rgb('+color.join(',')+')';
   ctx.fillRect(Math.floor(x*scale),Math.floor(z*scale),Math.ceil((x+1)*scale)-Math.floor(x*scale),Math.ceil((z+1)*scale)-Math.floor(z*scale));
  }
  $('mapSeedLabel').textContent=generated?'Mapa č. '+mapSeed:'Původní krajina';

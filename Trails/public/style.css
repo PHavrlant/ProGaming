@@ -120,3 +120,37 @@ footer{height:25px;flex-shrink:0;display:flex;align-items:center;justify-content
 
 /* Monochrome trophy matches the typographic symbols in the other tabs. */
 nav#tabs .nav-icon{width:1em;height:1em;display:block;margin:0 auto}
+
+/* v3.3: bright outdoor diorama and quieter, more readable game chrome. */
+:root{--dark:#172c29;--panel:#1b322eea;--muted:#bad0c5;--accent:#bbdba2;--gold:#ffcf80}
+.world{background:radial-gradient(ellipse at 42% 28%,#e0e9ce 0%,#b5d3c4 46%,#829fa5 100%)}
+.world:before{background:none}
+.topbar{background:linear-gradient(180deg,#203b36,#172e2b);border-bottom-color:#b4d2ba28;box-shadow:0 6px 26px #18312a4d}
+.panel{border-color:#b4d1b828;box-shadow:0 8px 26px #18312b3b,inset 0 1px #e0edcd0c}
+.tool{background:#d6ecba08;border-color:#cfe4c31b}
+.tool:hover{background:#d6ecba15}
+.tool.active{background:#b4d99525;border-color:#b4d995}
+.tool .toolicon{background:#d1e8c012;border-color:#dbe4c31b;color:#dce7cf}
+.menu-card{border-color:#d2e5ad55;box-shadow:0 35px 100px #12292383}
+.menu-form{background:linear-gradient(155deg,#233d34,#172e2a)}
+.primary{background:linear-gradient(135deg,#d9e8ae,#9fc78b);box-shadow:0 3px 11px #101e1933;color:#19352d}
+.menu-art{background:linear-gradient(180deg,#193a35c9 0%,#1d3b39a8 28%,#25433c40 65%,#18372ee0 100%),url('menu-landscape.webp') center 53%/cover}
+.menu-art>.mountain,.menu-art>.sun{display:none}
+.menu-brand h1{text-shadow:0 3px 14px #102e2899}
+.menu-brand p{color:#f1f3e5;text-shadow:0 1px 5px #0e2928b0}
+@media(max-width:640px){.menu-art{background-position:center 42%}}
+
+
+/* Graphics controls stay beside audio, outside the room creation form. */
+.menu-art .quality-settings{width:min(235px,100%);background:#193b39c9;border:1px solid #d5efcc32;border-radius:10px;padding:9px 12px;color:#e5efdc}
+.quality-settings label{display:block;font-size:11px;font-weight:600;letter-spacing:.1px;margin-bottom:5px;color:#c7d9ca}
+.quality-settings select{width:100%;min-width:0;background:#112b29;border:1px solid #d5efcc42;border-radius:6px;color:#f1f3e5;padding:6px 8px;font:inherit;font-size:12px}
+.quality-settings select:focus-visible{outline:2px solid #f6cf83;outline-offset:2px}
+@media(max-width:640px){
+ .menu-art-bottom{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:8px;align-items:stretch}
+ .menu-art .audio-settings,.menu-art .quality-settings{width:100%;min-width:0;padding:6px 8px;display:flex;flex-direction:column;justify-content:center}
+ .quality-settings label{margin-bottom:3px}
+ .quality-settings select{padding:4px 5px}
+ .menu-art .audio-settings label{font-size:10px;gap:4px}
+ .menu-art .audio-settings input[type=range]{width:100%}
+}

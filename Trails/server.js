@@ -106,7 +106,7 @@ export const server=http.createServer(async(req,res)=>{
   const rel=url.pathname==='/'?'index.html':decodeURIComponent(url.pathname.slice(1));
   const file=path.resolve(root,rel);if(!file.startsWith(root+path.sep))return send(res,403,{error:'Forbidden'});
   const data=await fs.readFile(file);const ext=path.extname(file);
-  res.writeHead(200,{'Content-Type':{'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'}[ext]||'application/octet-stream'});res.end(data);
+  res.writeHead(200,{'Content-Type':{'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webp':'image/webp'}[ext]||'application/octet-stream'});res.end(data);
  }catch(e){send(res,e.code==='ENOENT'?404:400,{error:e.code==='ENOENT'?'Soubor neexistuje.':e.message});}
 });
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){

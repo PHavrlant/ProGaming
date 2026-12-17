@@ -1206,3 +1206,99 @@ test('double paddle alternates submerged blades continuously, moves both grips, 
  assert.ok(mesh(true,null).length<mesh(false,362.5).length,'carried boat has no paddler');
  assert.deepEqual(mesh(true,null),mesh(true,null));
 });
+
+test('v3.3 scenery has independent water, deterministic meshes, slope-sensitive colors and a bounded shadow-caster range',async()=>{
+ const {scene,terrainPalette,sunBasis}=await import('./public/render.js');
+ const s=createWorld(1,{size:60}),snapshot=JSON.stringify(s),a=scene(s),b=scene(s);
+ for(const mesh of [a,a.water,a.routeOverlay]){
+  assert.equal(mesh.v.length%18,0);assert.ok(mesh.v.every(Number.isFinite));
+ }
+ assert.ok(a.water.v.length>1000&&a.shadowStart>0&&a.shadowStart<a.v.length/6);
+ assert.deepEqual(a.v,b.v);assert.deepEqual(a.water.v,b.water.v);assert.equal(JSON.stringify(s),snapshot);
+ assert.notDeepEqual(terrainPalette(6,0,0,.1),terrainPalette(6,0,0,2.1));
+ assert.notDeepEqual(terrainPalette(11,0,0,.1),terrainPalette(11,0,0,2.1));
+ const basis=sunBasis(100),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+ assert.ok(Math.abs(dot(basis.eye,basis.right))<1e-8);
+ assert.ok(Math.abs(dot(basis.eye,basis.up))<1e-8);
+ assert.ok(Math.abs(Math.hypot(...basis.eye)-1)<1e-8);
+});
+
+test('static shadows bake once per scene version, receive a medium-size texture and use a separate water pass',async()=>{
+ const {Renderer}=await import('./public/render.js');
+ globalThis.window={devicePixelRatio:1,addEventListener(){}};globalThis.innerWidth=500;globalThis.requestAnimationFrame=()=>{};
+ const draws=[],materials=[],sizes=[];
+ const gl=new Proxy({
+  FRAMEBUFFER_COMPLETE:0x8cd5,getShaderParameter:()=>true,getProgramParameter:()=>true,getShaderPrecisionFormat:()=>({precision:23}),getExtension:()=>({}),
+  getUniformLocation:(_,v)=>v,getAttribLocation:(_,v)=>v==='p'?0:1,createBuffer:()=>({}),getParameter:()=>4096,checkFramebufferStatus:()=>0x8cd5,
+  drawArrays:(_,start,count)=>draws.push({start,count}),uniform1f:(key,v)=>{if(key==='material')materials.push(v);},texImage2D:(...a)=>sizes.push(a[3])
+ },{get(t,k){return t[k]??(()=>{})}});
+ const r=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:500,height:800}),clientWidth:500,clientHeight:800},{quality:'medium'});
+ assert.ok(r.shadowReady);assert.ok(sizes.includes(1024));const s=createWorld(1,{size:60});
+ r.setState(s);assert.equal(draws.length,1);assert.equal(draws[0].start,r.shadowStart);
+ r.setState(structuredClone(s));assert.equal(draws.length,1);
+ r.draw(1000);assert.deepEqual(materials.slice(-3),[0,1,2]);assert.ok(r.waterLen>0);
+ const edited=structuredClone(s);edited.version++;edited.hydroRevision++;edited.heights[1030]+=.5;
+ const n=draws.length;r.setState(edited);assert.equal(draws.length,n+1);
+});
+
+test('quality preference defaults to low on touch/phones, high on desktop, validates and persists only locally',async()=>{
+ const {defaultQuality,readQuality,storeQuality,GRAPHICS_QUALITY,QUALITY_STORAGE_KEY}=await import('./public/graphics.js');
+ assert.equal(defaultQuality(390,false),'low');assert.equal(defaultQuality(1280,true),'low');assert.equal(defaultQuality(1440,false),'high');
+ const values=new Map(),storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
+ assert.equal(readQuality(storage,'low'),'low');
+ assert.equal(storeQuality(storage,'medium'),true);assert.equal(values.get(QUALITY_STORAGE_KEY),'medium');
+ assert.equal(readQuality(storage,'high'),'medium');
+ assert.equal(storeQuality(storage,'invalid'),false);assert.equal(readQuality(storage,'low'),'medium');
+ values.set(QUALITY_STORAGE_KEY,'broken');assert.equal(readQuality(storage,'high'),'high');
+ assert.equal(readQuality({getItem(){throw Error();}},'low'),'low');
+ assert.equal(storeQuality({setItem(){throw Error();}},'high'),false);
+ assert.equal(GRAPHICS_QUALITY.low.shadowSize,0);
+ assert.ok(GRAPHICS_QUALITY.low.renderScale<GRAPHICS_QUALITY.medium.renderScale&&GRAPHICS_QUALITY.medium.renderScale<GRAPHICS_QUALITY.high.renderScale);
+ const fs=await import('node:fs/promises'),html=await fs.readFile(new URL('./public/index.html',import.meta.url),'utf8'),js=await fs.readFile(new URL('./public/game.js',import.meta.url),'utf8');
+ assert.match(html,/<label for="graphicsQuality">Kvalita grafiky<\/label><select id="graphicsQuality">/);
+ assert.match(html,/<option value="low">Nízká<\/option><option value="medium">Střední<\/option><option value="high" selected>Vysoká<\/option>/);
+ assert.ok(html.indexOf('id="graphicsQuality"')<html.indexOf('class="menu-form"'));
+ assert.match(js,/renderer\.setQuality\(next\);graphicQuality=next/);assert.match(js,/storeQuality\(window\.localStorage,graphicQuality\)/);
+});
+
+test('quality presets reduce real geometry without changing terrain, navigation or water surface',async()=>{
+ const {scene}=await import('./public/render.js');
+ for(const size of [60,84,100]){
+  const s=createWorld(1,{size}),snapshot=JSON.stringify(s),low=scene(s,'low'),medium=scene(s,'medium'),high=scene(s,'high');
+  const count=m=>m.v.length+m.water.v.length;
+  assert.ok(count(low)<count(high)*.55&&count(low)<count(medium)&&count(medium)<count(high),'actual geometry reduces at '+size);
+  assert.equal(low.shadowStart,high.shadowStart);
+  assert.deepEqual(low.v.slice(0,low.shadowStart*6),high.v.slice(0,high.shadowStart*6));
+  for(const m of [low,medium,high])assert.ok(m.v.every(Number.isFinite)&&m.water.v.every(Number.isFinite)&&m.water.v.length>0);
+  assert.equal(JSON.stringify(s),snapshot);
+ }
+});
+
+test('switching quality in an active room recreates graphics resources, preserves camera, tourist and animation timeline',async()=>{
+ const {Renderer}=await import('./public/render.js');
+ globalThis.window={devicePixelRatio:2,addEventListener(){}};globalThis.innerWidth=1440;globalThis.requestAnimationFrame=()=>{};
+ const sizes=[],deleted=[],uniforms={},draws=[];
+ const gl=new Proxy({
+  FRAMEBUFFER_COMPLETE:0x8cd5,getShaderParameter:()=>true,getProgramParameter:()=>true,getShaderPrecisionFormat:()=>({precision:23}),getExtension:()=>({}),
+  getUniformLocation:(_,v)=>v,getAttribLocation:(_,v)=>v==='p'?0:1,createBuffer:()=>({}),createTexture:()=>({}),createFramebuffer:()=>({}),createRenderbuffer:()=>({}),createProgram:()=>({}),getParameter:()=>4096,checkFramebufferStatus:()=>0x8cd5,
+  texImage2D:(...a)=>sizes.push(a[3]),deleteTexture:t=>deleted.push(['texture',t]),deleteFramebuffer:t=>deleted.push(['fbo',t]),deleteRenderbuffer:t=>deleted.push(['depth',t]),deleteProgram:t=>deleted.push(['program',t]),drawArrays:(_,start,count)=>draws.push({start,count}),uniform1f:(key,v)=>uniforms[key]=v
+ },{get(t,k){return t[k]??(()=>{})}});
+ const canvas={getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1400,height:800}),clientWidth:1400,clientHeight:800};
+ const r=new Renderer(canvas,{quality:'high'}),{s}=lakeSetup();
+ for(let i=0;i<500&&!s.tourists.some(t=>t.phase==='activity');i++)advance(s);
+ const visitor=s.tourists.find(t=>t.phase==='activity');assert.ok(visitor);
+ r.setState(s);r.zoom=1.6;r.yaw=.75;r.target=[4,5,6];r.hover=10;r.start=13;r.preview=[13,14];
+ assert.equal(r.canvas.width,2800);assert.ok(r.shadowReady&&sizes.includes(1536));const highLen=r.len;
+ const snapshot=JSON.stringify(s),camera=r.camera(),motion=r.motion.frames,oldTexture=r.shadowTexture;
+ assert.equal(r.setQuality('low'),true);assert.equal(r.quality,'low');assert.equal(r.shadowReady,false);assert.equal(r.canvas.width,1064);
+ assert.ok(r.len<highLen*.55);assert.ok(deleted.some(([k,v])=>k==='texture'&&v===oldTexture));
+ assert.equal(r.state,s);assert.equal(r.motion.frames,motion);assert.deepEqual(r.camera(),camera);assert.equal(r.hover,10);assert.equal(r.start,13);assert.deepEqual(r.preview,[13,14]);
+ r.draw(1000);assert.equal(uniforms.qualityLevel,0);assert.equal(uniforms.shadowOn,0);
+ assert.ok(r.followTourist(visitor.id));r.draw(1016);const fps=r.fpsView;
+ assert.equal(r.setQuality('medium'),true);assert.equal(r.shadowReady,true);assert.ok(sizes.includes(1024));assert.equal(r.followId,visitor.id);assert.equal(r.fpsView,fps);
+ r.draw(1032);assert.equal(uniforms.qualityLevel,1);assert.equal(uniforms.shadowOn,1);assert.equal(r.followId,visitor.id);
+ assert.equal(r.setQuality('high'),true);assert.equal(r.len,highLen);assert.equal(r.canvas.width,2800);assert.equal(r.followId,visitor.id);
+ r.draw(1048);assert.equal(uniforms.qualityLevel,2);assert.equal(uniforms.shadowOn,1);assert.equal(JSON.stringify(s),snapshot);
+ assert.equal(r.setQuality('high'),false);assert.equal(r.setQuality('bad'),false);assert.equal(r.quality,'high');
+ r.stopFollowing();assert.deepEqual(r.camera(),camera);
+});
