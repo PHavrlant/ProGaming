@@ -32,7 +32,7 @@ function saveSound(){
 function unlockSound(){const available=sound.available;sound.unlock();if(available!==sound.available)refreshSoundControl();}
 function updateAudio(){
  const active=Boolean(session&&$('menu').hidden&&!document.hidden);
- sound.setActive(active);if(active&&sound.audible())sound.update(soundMix(state,renderer.water,renderer.camera().target,renderer.zoom));
+ sound.setActive(active);if(active&&sound.audible())sound.update(soundMix(state,renderer.water,renderer.camera().target,renderer.followId===null?renderer.zoom:3));
 }
 $('soundToggle').onclick=()=>{
  const on=sound.enabled&&sound.volume>0;
@@ -59,7 +59,7 @@ function accept(j,newRoom=false){
  const previousRevenue=me()?.total;
  const next=j.state,changed=newRoom||next.version!==state.version,ticked=next.tick!==state.tick;
  session={code:j.code,you:j.you,token:j.token};
- if(changed){state={...next};if(newRoom){renderer.state=null;renderer.hover=null;selected=null;lastPreview={};}}
+ if(changed){state={...next};if(newRoom){exitFPS();renderer.state=null;renderer.hover=null;selected=null;lastPreview={};}}
  else if(ticked){
   // Keep the static world object so flow and trip-planning caches survive ticks.
   // Motion history retains the old arrays instead of changing them in place.
@@ -78,6 +78,7 @@ function update(){
  const stamp=(p.stats?.visits??0)+':'+state.buildings.filter(b=>b.owner===p.id&&MONUMENTS[b.type]).map(b=>b.id).join(',');
  if(tab==='overview'||tab==='events'||(tab==='build'&&tabStamp!==stamp)){tabStamp=stamp;drawTools();}
  if(selected!==null&&mode.kind==='inspect')detail(selected);
+ updateFPS();
 }
 let mapSeed=null;
 const rollSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
@@ -257,7 +258,7 @@ function hint(){
  $('hint').textContent=k==='inspect'?'Klikni na mapu pro detail místa.':k==='delete'?'Vyber vlastní budovu, silnici, lanovku nebo trasu k odstranění.':(k==='route'||k==='road'||k==='lift')?(start===null?d.name+(k==='lift'?': vyber dolní stanici.':mode.type==='bike'?': vyber start okruhu u půjčovny.':mode.type==='lake'?': vyber nástup na vodě u břehu.':mode.type==='expedition'?': vyber nástup u základny.':': vyber začátek.'):(k==='lift'?'Vyber horní stanici. ESC zruší.':mode.type==='bike'?'Vyber vzdálený bod (4–23 polí od startu). Vytvoří se uzavřený okruh.':mode.type==='lake'?'Vyber vzdálený bod na stejném jezeře. Loď se vrátí na start.':mode.type==='expedition'?'Vyber cíl expedice. Skupina se vrátí na start.':'Vyber konec. ESC výběr zruší.')):k==='build'?d.name+': vyber místo na mapě.':terrains[k]?.name+': klikni na mapu.';
  $('map').style.cursor=k==='inspect'?'grab':'crosshair';
 }
-function setMode(m){mode=m;renderer.previewType=m.kind==='road'?'road':m.type;start=null;renderer.start=null;renderer.preview=[];selected=null;$('detail').hidden=true;$('inspect').classList.toggle('active',m.kind==='inspect');$('remove').classList.toggle('active',m.kind==='delete');drawTools();hint();}
+function setMode(m){if(renderer.followId!==null)exitFPS();mode=m;renderer.previewType=m.kind==='road'?'road':m.type;start=null;renderer.start=null;renderer.preview=[];selected=null;$('detail').hidden=true;$('inspect').classList.toggle('active',m.kind==='inspect');$('remove').classList.toggle('active',m.kind==='delete');drawTools();hint();}
 $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('tabs').querySelectorAll('button').forEach(q=>q.classList.toggle('active',q===b));setMode({kind:'inspect'});});
 $('inspect').onclick=()=>setMode({kind:'inspect'});$('remove').onclick=()=>setMode({kind:'delete'});
 $('collapse').onclick=()=>{const p=$('panelBody');p.hidden=!p.hidden;$('collapse').textContent=p.hidden?'+':'−';if(innerWidth<=640){document.querySelector('.map-bottom').style.bottom=p.hidden?'48px':'42%';}}
@@ -308,19 +309,68 @@ canvas.addEventListener('pointerdown',e=>{if(e.button>2)return;canvas.setPointer
 canvas.addEventListener('pointermove',e=>{
  const old=pointers.get(e.pointerId);if(old&&gesture){
   let dx=e.clientX-old.x,dy=e.clientY-old.y;
+  if(renderer.followId!==null){if(pointers.size===1){renderer.look(dx,dy);gesture.drag=true;}pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});return;}
   if(pointers.size===2){let other=[...pointers.entries()].find(([id])=>id!==e.pointerId)[1];let d0=Math.hypot(old.x-other.x,old.y-other.y),d1=Math.hypot(e.clientX-other.x,e.clientY-other.y);if(d0>5)renderer.zoom=Math.max(.65,Math.min(5*geometry(state).N/N,renderer.zoom*d1/d0));renderer.move(dx*.5,dy*.5);gesture.drag=true;}
   else if(Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y)>5||gesture.drag){gesture.drag=true;if(gesture.button===2||e.shiftKey){renderer.yaw-=dx*.009;renderer.pitch=Math.max(.35,Math.min(1.36,renderer.pitch+dy*.006));}else renderer.move(dx,dy);}
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
  }
- if(!gesture?.drag&&performance.now()-hoverAt>80){hoverAt=performance.now();const i=snap(renderer.pick(e.clientX,e.clientY));renderer.hover=i;
+ if(renderer.followId===null&&!gesture?.drag&&performance.now()-hoverAt>80){hoverAt=performance.now();const i=snap(renderer.pick(e.clientX,e.clientY));renderer.hover=i;
   if(i!==null)$('altitude').textContent=Math.round(250+state.heights[i]*110)+' m · '+(Math.round(11.16-state.heights[i]*1.2)+' °C');
   if(start!==null&&i!==null){renderer.preview=plannedPath(start,i)||[];let p=renderer.preview;if(p.length)$('hint').textContent=(mode.type==='bike'||mode.type==='lake'?'Okruh · ':'Délka ')+routeUnits(mode.type,p)+' polí · '+money(mode.kind==='lift'?liftCost(p):routeUnits(mode.type,p)*(mode.kind==='road'?ROAD.cost:ROUTES[mode.type].cost))+' · klikni pro stavbu';else hint();}
  }
 });
-canvas.addEventListener('pointerup',e=>{let was=gesture;pointers.delete(e.pointerId);if(!pointers.size){gesture=null;if(was&&!was.drag&&was.button===0){const i=snap(renderer.pick(e.clientX,e.clientY));renderer.hover=i;clickMap(i);}}});
+canvas.addEventListener('pointerup',e=>{let was=gesture;pointers.delete(e.pointerId);if(!pointers.size){gesture=null;if(renderer.followId===null&&was&&!was.drag&&was.button===0){const i=snap(renderer.pick(e.clientX,e.clientY));renderer.hover=i;clickMap(i);}}});
 canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);if(!pointers.size)gesture=null});
 canvas.addEventListener('pointerleave',()=>{if(!gesture){renderer.hover=null;renderer.preview=[];if(start!==null)hint()}});
-canvas.addEventListener('wheel',e=>{e.preventDefault();renderer.zoom=Math.max(.65,Math.min(5*geometry(state).N/N,renderer.zoom*Math.exp(-e.deltaY*.0012)))},{passive:false});
+canvas.addEventListener('wheel',e=>{e.preventDefault();if(renderer.followId!==null){renderer.fpsFov=Math.max(42,Math.min(90,renderer.fpsFov+e.deltaY*.035));return;}renderer.zoom=Math.max(.65,Math.min(5*geometry(state).N/N,renderer.zoom*Math.exp(-e.deltaY*.0012)))},{passive:false});
 $('rotateL').onclick=()=>renderer.yaw-=.30;$('rotateR').onclick=()=>renderer.yaw+=.30;$('zoomIn').onclick=()=>renderer.zoom=Math.min(5*geometry(state).N/N,renderer.zoom*1.25);$('zoomOut').onclick=()=>renderer.zoom=Math.max(.65,renderer.zoom/1.25);$('resetCam').onclick=()=>renderer.reset();
-window.addEventListener('keydown',e=>{if($('priceDialog').open)return;if(e.key==='Escape'){setMode({kind:'inspect'});return}if(e.target.tagName==='INPUT')return;if(e.key==='q')renderer.yaw-=.17;if(e.key==='e')renderer.yaw+=.17;if(e.key==='+'||e.key==='=')$('zoomIn').click();if(e.key==='-')$('zoomOut').click()});
+const fpsNames={carIn:'Příjezd autem',walkToRental:'Cesta do půjčovny',walkToStart:'Cesta na start',walkToLift:'Cesta k lanovce',liftWaiting:'Čekání na lanovku',liftRide:'Jízda lanovkou',expeditionWaiting:'Čekání na průvodce',walkToPickup:'Cesta na svozovou zastávku',waiting:'Čekání na minibus',shuttle:'Jízda minibusem',lakeReturn:'Vrácení lodě',walkBack:'Návrat k autu',expeditionDeparture:'Čekání na odjezd',carOut:'Odjezd autem'};
+const activityNames={boat:'Splouvání řeky',lake:'Plavba po jezeře',bike:'Jízda na kole',ski:'Lyžování',expedition:'Vedená expedice'};
+function touristPhase(t){return t.phase==='activity'?(activityNames[t.type]||'Výlet'):fpsNames[t.phase]||'Na výletě';}
+function fpsTourists(){return [...state.tourists].sort((a,b)=>(b.owner===session?.you)-(a.owner===session?.you)||Number(b.phase==='activity')-Number(a.phase==='activity')||a.id-b.id);}
+let fpsOptionsStamp='';
+function updateFPS(){
+ const id=renderer.followId;if(id===null)return;
+ const t=state.tourists.find(t=>t.id===id);
+ if(!t){exitFPS();message('Turista ukončil výlet. Návrat do Tycoon pohledu.');return;}
+ const tourists=fpsTourists(),stamp=tourists.map(q=>q.id+':'+q.phase).join(',');
+ if(stamp!==fpsOptionsStamp){
+  fpsOptionsStamp=stamp;
+  const select=$('touristSelect');
+  select.replaceChildren(...tourists.map(q=>{const option=document.createElement('option');option.value=q.id;option.textContent='#'+q.id+' · '+touristPhase(q);return option;}));
+  select.value=id;
+ }
+ $('touristSelect').value=id;
+ const owner=state.players.find(p=>p.id===t.owner);
+ $('fpsStatus').textContent=touristPhase(t)+(owner?' · '+owner.name:'');
+ $('nextTourist').disabled=tourists.length<2;
+}
+function enterFPS(id){
+ if(!session||!$('menu').hidden)return;
+ const chosen=id??fpsTourists()[0]?.id;
+ if(chosen==null){message('V údolí zatím nejsou žádní turisté. Nejprve zprovozni atrakci.',true);return;}
+ setMode({kind:'inspect'});
+ if(!renderer.followTourist(chosen))return;
+ document.querySelector('.world').classList.add('fps-mode');
+ $('fpsPanel').hidden=false;$('viewToggle').textContent='Tycoon';$('viewToggle').setAttribute('aria-pressed','true');$('viewToggle').title='Zpět do Tycoon pohledu (F / Esc)';$('viewToggle').setAttribute('aria-label','Zpět do Tycoon pohledu');
+ fpsOptionsStamp='';updateFPS();updateAudio();
+}
+function exitFPS(){
+ renderer.stopFollowing();document.querySelector('.world').classList.remove('fps-mode');
+ $('fpsPanel').hidden=true;$('viewToggle').textContent='FPS';$('viewToggle').setAttribute('aria-pressed','false');$('viewToggle').title='Pohled očima turisty (F)';$('viewToggle').setAttribute('aria-label','Pohled očima turisty');
+ fpsOptionsStamp='';
+}
+function toggleFPS(){if(renderer.followId!==null)exitFPS();else enterFPS();}
+$('viewToggle').onclick=toggleFPS;
+$('touristSelect').onchange=()=>{const id=Number($('touristSelect').value);if(renderer.followTourist(id))updateFPS();};
+$('nextTourist').onclick=()=>{const list=fpsTourists(),i=list.findIndex(t=>t.id===renderer.followId);if(list.length>1&&renderer.followTourist(list[(i+1)%list.length].id))updateFPS();};
+canvas.addEventListener('dblclick',e=>{if(mode.kind!=='inspect'||renderer.followId!==null)return;const id=renderer.pickTourist(e.clientX,e.clientY);if(id!==null)enterFPS(id);});
+window.addEventListener('keydown',e=>{
+ if($('priceDialog').open||!$('menu').hidden)return;
+ if(e.key==='Escape'){if(renderer.followId!==null)exitFPS();else setMode({kind:'inspect'});return;}
+ if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;
+ if(e.key.toLowerCase()==='f'){if(!e.repeat)toggleFPS();return;}
+ if(renderer.followId!==null){if(e.key==='q'||e.key==='ArrowLeft')renderer.look(-22,0);if(e.key==='e'||e.key==='ArrowRight')renderer.look(22,0);if(e.key==='ArrowUp')renderer.look(0,-18);if(e.key==='ArrowDown')renderer.look(0,18);return;}
+ if(e.key==='q')renderer.yaw-=.17;if(e.key==='e')renderer.yaw+=.17;if(e.key==='+'||e.key==='=')$('zoomIn').click();if(e.key==='-')$('zoomOut').click()
+});
 drawTools();hint();

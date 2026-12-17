@@ -966,3 +966,63 @@ test('returning expedition customers depart individually at two-tick intervals w
  assert.ok(waiting&&checked);assert.ok(Object.keys(s.expeditionDepartureTicks).length<=1);
  assert.equal(p.stats.reviews,seen.size);
 });
+
+test('FPS projection uses a real perspective with valid orthogonal camera axes and near clipping',async()=>{
+ const {perspectiveCamera,projectPoint}=await import('./public/render.js');
+ const close=perspectiveCamera([0,2,0],0,0,16/9);
+ assert.equal(close.perspective,true);
+ const a=projectPoint(close,[1,2,3]),b=projectPoint(close,[1,2,6]);
+ assert.ok(Math.abs(a.x/b.x-2)<1e-8);assert.equal(a.y,0);
+ assert.equal(projectPoint(close,[0,2,-1]),null);
+ assert.equal(projectPoint(close,[0,2,.01]),null);
+ for(const p of [close,perspectiveCamera([1,2,3],.7,.3,.6)]){
+  for(const vec of [p.eye,p.right,p.up])assert.ok(Math.abs(Math.hypot(...vec)-1)<1e-9);
+  assert.ok(Math.abs(p.eye.reduce((sum,v,i)=>sum+v*p.right[i],0))<1e-9);
+ }
+});
+
+test('FPS follows real tourists through every attraction and uses vehicle poses for shuttle and lift',async()=>{
+ const {touristEyePose,shuttlePose,liftProfile,heightAt}=await import('./public/render.js');
+ const {roadNetwork}=await import('./public/world.js');
+ const phases=new Set(),activities=new Set();let busCount=0,liftCount=0;
+ for(const setup of [boatSetup,lakeSetup,sportBikeSetup,skiSetup,expeditionSetup]){
+  const {s}=setup(),water=flow(s),roads=roadNetwork(s),lifts=new Map(s.lifts.map(l=>[l.id,liftProfile(s,l)]));
+  for(let k=0;k<1100;k++){
+   advance(s);
+   for(const tourist of s.tourists){
+    const pose=touristEyePose(s,water,roads,lifts,tourist,s);
+    assert.ok(Object.values(pose).every(Number.isFinite));
+    assert.ok(Math.abs(Math.hypot(pose.dx,pose.dz)-1)<1e-6);
+    phases.add(tourist.phase);
+    if(tourist.phase==='activity')activities.add(tourist.type);
+    if(tourist.phase==='shuttle'){
+     const bus=s.shuttles.find(b=>b.passengers.includes(tourist.id)),{van}=shuttlePose(s,water,roads,bus);
+     assert.equal(pose.x,van.x);assert.equal(pose.z,van.z);assert.ok(pose.y>van.y);busCount++;
+    }
+    if(tourist.phase==='liftRide'){
+     assert.ok(pose.y>heightAt(s,pose.x,pose.z)+.6);liftCount++;
+    }
+   }
+  }
+ }
+ assert.equal(activities.size,5);assert.ok(busCount>10&&liftCount>10);
+ for(const phase of ['carIn','carOut','walkToRental','waiting','shuttle','liftRide','expeditionWaiting','expeditionDeparture','lakeReturn'])assert.ok(phases.has(phase),phase);
+});
+
+test('renderer switches to FPS and back without changing the saved tycoon camera or simulation',async()=>{
+ const {Renderer}=await import('./public/render.js');
+ const {s}=lakeSetup();for(let i=0;i<500&&!s.tourists.some(t=>t.phase==='activity');i++)advance(s);
+ const visitor=s.tourists.find(t=>t.phase==='activity');assert.ok(visitor);
+ globalThis.window={devicePixelRatio:1,addEventListener(){}};globalThis.innerWidth=1400;globalThis.requestAnimationFrame=()=>{};
+ const arrays=[],projection=[];
+ const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:(_,v)=>v,getAttribLocation:()=>1,createBuffer:()=>({}),bufferData:(_,v)=>arrays.push(v),uniform1f:(key,v)=>{if(key==='perspective')projection.push(v);}},{get(t,k){return t[k]??(()=>{})}});
+ const render=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1400,height:800}),clientWidth:1400,clientHeight:800});
+ render.setState(s);render.zoom=1.6;render.yaw=.75;const original=render.camera(),snapshot=JSON.stringify(s);
+ assert.ok(render.followTourist(visitor.id));render.draw(performance.now()+16);
+ assert.equal(projection.at(-1),1);assert.ok(render.camera().perspective);assert.ok(arrays.at(-1).every(Number.isFinite));
+ assert.equal(render.pick(700,400),null);
+ const before=render.camera();render.look(100,-30);render.draw(performance.now()+32);assert.notDeepEqual(render.camera().eye,before.eye);
+ assert.equal(JSON.stringify(s),snapshot);
+ render.stopFollowing();render.draw(performance.now()+48);assert.equal(projection.at(-1),0);assert.deepEqual(render.camera(),original);
+ assert.equal(render.followTourist(-999),false);
+});

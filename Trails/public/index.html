@@ -23,11 +23,18 @@
 <div class="map-bottom">
  <div class="map-key panel"><span><i style="background:#56bac5"></i> Voda</span><span><i style="background:#687475"></i> Silnice</span><span><i style="background:#edf5ee"></i> Sníh</span><span><i style="background:#7ca87d"></i> Les / louky</span></div>
  <div class="hint panel" id="hint">Klikni na mapu pro zobrazení místa.</div>
- <div class="camera panel"><button id="rotateL" title="Otočit doleva" aria-label="Otočit doleva">↶</button><button id="rotateR" title="Otočit doprava" aria-label="Otočit doprava">↷</button><button id="zoomOut" title="Oddálit" aria-label="Oddálit">−</button><button id="zoomIn" title="Přiblížit" aria-label="Přiblížit">+</button><button id="resetCam" title="Výchozí pohled" aria-label="Výchozí pohled">⌂</button><button id="soundToggle" class="sound-toggle" aria-pressed="true" title="Vypnout zvuk" aria-label="Vypnout zvuk">🔊</button></div>
+ <div class="camera panel"><button id="rotateL" title="Otočit doleva" aria-label="Otočit doleva">↶</button><button id="rotateR" title="Otočit doprava" aria-label="Otočit doprava">↷</button><button id="zoomOut" title="Oddálit" aria-label="Oddálit">−</button><button id="zoomIn" title="Přiblížit" aria-label="Přiblížit">+</button><button id="resetCam" title="Výchozí pohled" aria-label="Výchozí pohled">⌂</button><button id="viewToggle" class="view-toggle" title="Pohled očima turisty (F)" aria-label="Pohled očima turisty" aria-pressed="false">FPS</button><button id="soundToggle" class="sound-toggle" aria-pressed="true" title="Vypnout zvuk" aria-label="Vypnout zvuk">🔊</button></div>
+</div>
+<div id="fpsPanel" class="fps-panel panel" hidden>
+ <div class="fps-title"><span>POHLED TURISTY</span><button id="nextTourist" type="button" title="Další turista" aria-label="Další turista">Další ›</button></div>
+ <label for="touristSelect" class="fps-label">Sledovaný turista</label>
+ <select id="touristSelect" aria-label="Vybrat turistu"></select>
+ <div id="fpsStatus" class="fps-status"></div>
+ <small>Tažením se rozhlížej · Esc nebo Tycoon pro návrat</small>
 </div>
 <div id="detail" class="detail panel" hidden></div>
 </main>
-<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v2.7</b></span></footer>
+<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v2.8</b></span></footer>
 </div>
 <div id="menu" class="overlay">
 <div class="menu-card">

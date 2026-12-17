@@ -1,4 +1,4 @@
-# POHODA TYCOON v2.7
+# POHODA TYCOON v2.8
 
 Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni sdílejí jednu horskou krajinu, každý vede vlastní cestovní kancelář a má vlastní rozpočet. Nepotřebuje žádné externí knihovny, CDN ani registraci.
 
@@ -18,6 +18,12 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 - Pro vzdálené hraní přes internet je potřeba hostovat Node.js server na veřejně dostupném serveru (ideálně za HTTPS). Samotný HTML soubor nebo kód místnosti nestačí.
 - Port lze nastavit proměnnou `PORT`. Server poslouchá na všech síťových rozhraních. Případně je třeba povolit přístup pro Node.js ve firewallu.
 - Pro sólo hru jednoduše založ vlastní místnost.
+
+## Novinky v2.8
+- Dva pohledy: původní Tycoon kamera a perspektivní FPS kamera očima skutečného návštěvníka. Stiskni tlačítko FPS u ovládání kamery nebo klávesu F; v režimu Prozkoumat lze také dvakrát kliknout na turistu na mapě.
+- V FPS vyber konkrétního turistu z rozbalovacího seznamu nebo tlačítkem Další. Kamera sleduje jeho cestu autem, pěšky, na kole, lodí, minibusem i lanovkou. Při jízdě je vidět část vozidla/lodě; interiéry staveb a vozidel nejsou modelované.
+- Rozhlížení tažením myši nebo prstu, případně šipkami. Kolečko mění zorné pole. F, Esc nebo tlačítko Tycoon obnoví původní polohu a přiblížení kamery. Po odjezdu sledovaného hosta se hra sama vrátí do Tycoon pohledu.
+- Turistu neovládáš; jeho pohyb určuje hra. Kamera je lokální, takže svůj pohled může zvolit každý hráč nezávisle. FPS skrývá stavební panely a zvýraznění vodáckých tras; ekonomika a multiplayer pokračují.
 
 ## Novinky v2.7
 - Jezero v původní krajině začíná dále po proudu a vodácká řeka je před jezerem delší na všech třech velikostech mapy. Náhodný generátor se nemění.

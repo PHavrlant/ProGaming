@@ -92,3 +92,19 @@ footer{height:25px;flex-shrink:0;display:flex;align-items:center;justify-content
 .event-track{height:4px;background:#ffffff15;border-radius:3px;overflow:hidden;margin:6px 0}.event-track i{height:100%;display:block}
 .event-race-result{font-size:11px;color:#e4d8bd;padding-top:5px;line-height:1.5}
 @media(max-width:640px){.event-card{grid-column:1/-1;margin:0}}
+
+/* Full-screen passenger view with only the essential camera controls. */
+.camera .view-toggle{font-size:11px;font-weight:800;min-width:40px;padding:0 6px;border:1px solid #b4d9ac45;color:#d4edba}
+.fps-panel{position:absolute;left:18px;bottom:15px;width:min(310px,calc(100% - 150px));padding:11px 13px;background:#1a3030e8;z-index:3}
+.fps-title{display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:800;color:#d4edba;letter-spacing:1px;margin-bottom:6px}
+.fps-title button{font-size:11px;letter-spacing:0;border:1px solid #fff3;border-radius:6px;padding:4px 8px}
+.fps-label{font-size:10px;color:#acc3b8;display:block;margin-bottom:4px}
+.fps-panel select{width:100%;min-width:0;background:#142b2b;color:#f0f3e7;border:1px solid #ffffff25;border-radius:7px;padding:7px;font:inherit;font-size:12px}
+.fps-status{font-size:12px;color:#ffddaa;margin:6px 0}
+.fps-panel small{display:block;color:#a8beb5;font-size:10px;line-height:1.35}
+.world.fps-mode .control,.world.fps-mode .ranking,.world.fps-mode .landscape,.world.fps-mode .map-key,.world.fps-mode .hint,.world.fps-mode .detail{display:none!important}
+.world.fps-mode .map-bottom{bottom:15px!important;justify-content:flex-end}
+.world.fps-mode .camera button:not(#viewToggle):not(#soundToggle){display:none}
+.world.fps-mode .camera .view-toggle{width:auto;padding:0 10px;background:#b4d9ac25}
+.world.fps-mode #map{cursor:grab}
+@media(max-width:640px){.camera .view-toggle{font-size:9px;min-width:32px;padding:0 4px}.fps-panel{left:8px;bottom:8px;width:calc(100% - 112px);padding:8px}.world.fps-mode .map-bottom{bottom:8px!important}.fps-panel small{font-size:9px}}
