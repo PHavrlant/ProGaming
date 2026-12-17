@@ -1,0 +1,683 @@
+export const N=64;
+export const TYPES={
+ office:{name:'Cestovní kancelář',cost:900,icon:'✦',color:'#f4b65b',desc:'Přitahuje turisty a zvyšuje návštěvnost vlastních tras.'},
+ boat:{name:'Půjčovna lodí',cost:650,icon:'≈',color:'#44bfeb',desc:'Postav ji u řeky nebo jezera.'},
+ bike:{name:'Půjčovna kol',cost:550,icon:'◉',color:'#e4ae4f',desc:'Půjčuje kola pro uzavřené cyklistické okruhy.'},
+ ski:{name:'Půjčovna lyží',cost:800,icon:'❄',color:'#b8dcff',desc:'Postav dole u parkoviště a dolní stanice lanovky.'},
+ parking:{name:'Parkoviště (4 místa)',cost:320,icon:'P',color:'#b8ccd2',desc:'Musí sousedit se silnicí; do 3 polí od zázemí.'},
+ depot:{name:'Minibus + přívěs',cost:850,icon:'▣',color:'#f9ba63',desc:'Depo se 4 místy pro vodáky i lodě, poblíž půjčovny a parkoviště.'},
+ pickup:{name:'Svozová zastávka',cost:240,icon:'⚑',color:'#ffd59a',desc:'U silnice, do 2,5 pole od konce vodácké trasy.'},
+ lodge:{name:'Penzion',cost:780,icon:'⌂',color:'#de9bcf',desc:'Ubytování zvyšuje návštěvnost.'}
+};
+export const ROUTES={
+ boat:{name:'Vodácká trasa',cost:36,price:180,color:'#53dcff',desc:'Vyber začátek a konec na stejné řece po proudu.'},
+ lake:{name:'Projížďka po jezeře',cost:23,price:135,icon:'◒',color:'#65e6cb',desc:'Vyber nástup u břehu a bod na stejném jezeře. Loď se vrátí do půjčovny bez svozu.'},
+ bike:{name:'Cyklostezka (okruh)',cost:25,price:145,color:'#e9ae77',desc:'Vyber start u půjčovny a vzdálený bod. Hra automaticky vytvoří uzavřený okruh.'},
+ ski:{name:'Sjezdovka',cost:32,price:210,color:'#e6f4ff',desc:'Vyber body na sněhu shora dolů; nahoru vozí lyžaře lanovka.'}
+};
+export const ROAD={name:'Silnice / most',cost:20,icon:'▰',color:'#c6d0cf',desc:'Připoj dolní hlavní silnici k parkovišti.'};
+export const LIFT={name:'Lanovka',cost:55,baseCost:350,icon:'⇧',color:'#f9e3b4',desc:'Vyber dolní stanici, potom horní stanici u začátku sjezdovky.'};
+export const LIFT_CAPACITY=4,LIFT_FEE=75,LIFT_SPEED=.68;
+export const PARK_CAPACITY=4;
+export const SHUTTLE_CAPACITY=4,SHUTTLE_FEE=65,SHUTTLE_COST=15,SHUTTLE_SPEED=1.35;
+export const SHUTTLE_LABELS={idle:'Připraven v depu',outbound:'Jede pro vodáky',loading:'Nakládá vodáky a lodě',turning:'Otáčí se na odjezd',returning:'Sváží vodáky do depa',unloading:'Vykládá vodáky a lodě'};
+export const GATE_Z=N-3;
+export const COLOR=['#f5ba66','#63d4e5','#f18ab3','#a9dc76','#be9bff','#ff856a'];
+export const idx=(x,z)=>z*N+x;
+export const coords=i=>[i%N,Math.floor(i/N)];
+export const inside=(x,z)=>x>=0&&z>=0&&x<N&&z<N;
+export const round=v=>Math.round(v*100)/100;
+export const snowline=s=>s.snowline??9.3;
+export const elevation=(s,i)=>s.heights[i];
+export const snowy=(s,i)=>s.heights[i]>=snowline(s);
+export const dist=(a,b)=>{let [x,z]=coords(a),[u,v]=coords(b);return Math.hypot(x-u,z-v)};
+export function valley(z){return 29+3.1*Math.sin((z-9)*.145)+1.4*Math.sin((z-9)*.31)}
+export function terrain(){
+ let heights=[];
+ for(let z=0;z<N;z++)for(let x=0;x<N;x++){
+  const ox=x-9,oz=z-9,d=x-valley(z), altitude=1.5+(41-oz)*.174;
+  const ridge=(1-oz/51)*(5.2*Math.exp(-((d+12)**2)/43)+6.8*Math.exp(-((d-12)**2)/40));
+  const rough=(.42*Math.sin(ox*.81+oz*.37)+.33*Math.cos(oz*.75-ox*.24))*(.2+Math.min(1,Math.abs(d)/4));
+  const basin=2.2*Math.exp(-((ox-19)**2+(oz-35)**2)/43);
+  const channel=-.8*Math.exp(-(d*d)/2.3);
+  // The added southern belt provides dry building land and an open
+  // downstream outlet, rather than flooding the wider border highway.
+  const outlet=.83-.052*Math.max(0,z-54);
+  const channelX=26.2+.22*Math.max(0,z-54);
+  const bank=outlet+.90*(1-Math.exp(-((x-channelX)**2)/3.2));
+  const floor=z>=54?bank:.12;
+  heights.push(round(Math.max(floor, altitude+ridge+rough-basin+channel)));
+ }
+ return heights;
+}
+export function neighbors(i,diag=true){
+ const [x,z]=coords(i),out=[];
+ for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)if((dx||dz)&&(diag||!dx||!dz)&&inside(x+dx,z+dz))out.push(idx(x+dx,z+dz));return out;
+}
+// Priority-flood drainage. A tiny hydraulic gradient always leads to the
+// southern border; depressions fill up to their lowest spill altitude.
+const hydroCache=new WeakMap();
+class MinHeap {
+ constructor(){this.a=[];}
+ push(i,h){const a=this.a;let k=a.length;a.push([i,h]);while(k){let p=(k-1)>>1;if(a[p][1]<=h)break;a[k]=a[p];k=p;}a[k]=[i,h];}
+ pop(){const a=this.a,top=a[0],last=a.pop();if(a.length){let k=0;while(k*2+1<a.length){let j=k*2+1;if(j+1<a.length&&a[j+1][1]<a[j][1])j++;if(a[j][1]>=last[1])break;a[k]=a[j];k=j;}a[k]=last;}return top;}
+ get length(){return this.a.length;}
+}
+export function flow(s){
+ const cached=hydroCache.get(s);if(cached&&cached.rev===(s.hydroRevision??0))return cached.result;
+ const fill=new Float64Array(N*N).fill(Infinity),heap=new MinHeap();
+ for(let x=0;x<N;x++){let i=idx(x,N-1);fill[i]=s.heights[i];heap.push(i,fill[i]);}
+ while(heap.length){
+  const [i,h]=heap.pop();if(h!==fill[i])continue;
+  for(const j of neighbors(i)){
+   const v=Math.max(s.heights[j],h+.008*dist(i,j));
+   if(v<fill[j]-1e-8){fill[j]=v;heap.push(j,v);}
+  }
+ }
+ const rivers=[],wet=new Set(),lakes=[],surface=new Map();
+ // Follow descending *water levels*, rather than stopping at a ground uphill.
+ for(const start of s.springs){
+  let p=[start],i=start;
+  for(let n=0;n<N*N&&coords(i)[1]<N-1;n++){
+   const h=fill[i],cand=neighbors(i).filter(j=>fill[j]<h-1e-7);
+   if(!cand.length)break;
+   cand.sort((a,b)=>(fill[a]-h)/dist(i,a)-(fill[b]-h)/dist(i,b)||coords(b)[1]-coords(a)[1]||a-b);
+   i=cand[0];p.push(i);
+  }
+  rivers.push(p);for(const j of p){wet.add(j);surface.set(j,fill[j]+.105);}
+ }
+ const pooled=new Set();
+ for(const p of rivers)for(const start of p){
+  if(pooled.has(start)||fill[start]-s.heights[start]<.065)continue;
+  const cells=[start];pooled.add(start);let level=fill[start];
+  for(let k=0;k<cells.length;k++)for(const j of neighbors(cells[k],false)){
+   if(pooled.has(j)||fill[j]-s.heights[j]<.065||Math.abs(fill[j]-fill[cells[k]])>.22)continue;
+   pooled.add(j);cells.push(j);level=Math.max(level,fill[j]);
+  }
+  for(const j of cells){wet.add(j);surface.set(j,level+.105);}
+  lakes.push({level:level+.075,cells});
+ }
+ const result={rivers,wet,lakes,surface,fill};
+ hydroCache.set(s,{rev:s.hydroRevision??0,result});return result;
+}
+export function nearWater(s,i,r=2){const {wet}=flow(s);return [...wet].some(j=>dist(i,j)<=r);}
+export function createWorld(demandSeed=0x5f3759df){let heights=terrain();return {heights,demandSeed,reviews:{},springs:[idx(Math.round(valley(1)),1)],buildings:[],routes:[],roads:[],lifts:[],tourists:[],shuttles:[],players:[],day:1,tick:0,snowline:9.3,version:0,hydroRevision:0,nextId:1,events:[]};}
+export const publicRoad=()=>Array.from({length:N},(_,x)=>idx(x,GATE_Z));
+export const isTour=r=>Object.hasOwn(ROUTES,r.type);
+export function roadNetwork(s){
+ const paths=[publicRoad(),...(s.roads||[]).map(r=>r.path)], graph=new Map();
+ const link=(i,j)=>{if(!graph.has(i))graph.set(i,new Set());if(!graph.has(j))graph.set(j,new Set());graph.get(i).add(j);graph.get(j).add(i)};
+ for(const p of paths)for(let k=1;k<p.length;k++)link(p[k-1],p[k]);
+ return graph;
+}
+export function roadPath(s,a,b){
+ if(a===b)return null;
+ const blocked=new Set([...s.buildings.map(b=>b.i),...s.lifts.flatMap(l=>[l.bottom,l.top])]);
+ if(blocked.has(a)||blocked.has(b))return null;
+ const water=flow(s),roads=roadNetwork(s),q=[a],costs=new Map([[a,0]]),prev=new Map(),visited=new Set();
+ while(q.length){
+  q.sort((u,v)=>costs.get(u)+dist(u,b)*.45-costs.get(v)-dist(v,b)*.45);let cur=q.shift();if(visited.has(cur))continue;visited.add(cur);
+  if(cur===b){let p=[b];while(p[0]!==a)p.unshift(prev.get(p[0]));return p;}
+  for(const j of neighbors(cur)){
+   if(visited.has(j)||blocked.has(j))continue;
+   const dh=Math.abs(s.heights[j]-s.heights[cur]);
+   if(dh>1.45&&!roads.get(cur)?.has(j))continue;
+   const c=costs.get(cur)+dist(cur,j)*(roads.get(cur)?.has(j)?.45:1)+(water.wet.has(j)?.9:0)+dh*.45;
+   if(c<(costs.get(j)??Infinity)){costs.set(j,c);prev.set(j,cur);q.push(j);}
+  }
+ }
+ return null;
+}
+export function roadToParking(s,parking,graph=roadNetwork(s)){
+ // BFS from end points of the public highway. A parking building connects only
+ // through an immediately adjacent road tile.
+ const gates=[idx(0,GATE_Z),idx(N-1,GATE_Z)],q=[...gates],prev=new Map(gates.map(g=>[g,null]));
+ for(let k=0;k<q.length;k++){
+  const i=q[k];if(dist(i,parking.i)<=1.42&&!flow(s).wet.has(parking.i)){
+   let p=[i];while(prev.get(p[0])!==null)p.unshift(prev.get(p[0]));return [...p,parking.i];
+  }
+  for(const j of graph.get(i)||[])if(!prev.has(j)){prev.set(j,i);q.push(j);}
+ }
+ return null;
+}
+// A shuttle may only drive along linked road edges; the first/last segment
+// connects the vehicle pad to the adjoining road.
+export function roadBetween(s,a,b,graph=roadNetwork(s),water=flow(s)){
+ if(!a||!b||a.i===b.i||water.wet.has(a.i)||water.wet.has(b.i))return null;
+ const origins=neighbors(a.i).filter(i=>graph.has(i)),ends=new Set(neighbors(b.i).filter(i=>graph.has(i)));
+ if(!origins.length||!ends.size)return null;
+ const q=[...origins],prev=new Map(origins.map(i=>[i,null]));
+ for(let k=0;k<q.length;k++){
+  const i=q[k];if(ends.has(i)){let p=[i];while(prev.get(p[0])!==null)p.unshift(prev.get(p[0]));return [a.i,...p,b.i];}
+  for(const j of graph.get(i)||[])if(!prev.has(j)){prev.set(j,i);q.push(j);}
+ }
+ return null;
+}
+export function parkingUsed(s,id){return (s.tourists||[]).filter(t=>t.parking===id&&t.phase!=='carOut').length;}
+export function refreshBoatRoutes(s){
+ const water=flow(s);
+ for(const r of s.routes.filter(r=>r.type==='boat')){
+  const [a,b]=r.anchors||[r.path[0],r.path.at(-1)];let best=null,bestScore=Infinity;
+  for(const p of water.rivers)for(let i=0;i<p.length-2;i++){
+   const da=dist(a,p[i]);if(da>3||snowy(s,p[i]))continue;
+   for(let j=i+2;j<p.length;j++){
+    const db=dist(b,p[j]);if(db>3||snowy(s,p[j]))continue;
+    const candidate=p.slice(i,j+1);if(candidate.length>55||candidate.some(x=>snowy(s,x)))continue;
+    if(da+db<bestScore){bestScore=da+db;best=candidate;}
+   }
+  }
+  if(best)r.path=best;
+ }
+ for(const r of s.routes.filter(r=>r.type==='lake'&&!lakeRouteValid(s,r.path,water))){
+  const [a,b]=r.anchors||[r.path[0],r.path[Math.floor(r.path.length/2)]];const next=lakeLoop(s,a,b,water);if(next)r.path=next;
+ }
+}
+export function canBuild(s,type,i){
+ if(!Object.hasOwn(TYPES,type))return 'Neznámá stavba.';
+ if(s.buildings.some(b=>b.i===i))return 'Tady už stojí budova.';
+ if(s.lifts.some(l=>l.bottom===i||l.top===i))return 'Tady je stanice lanovky.';
+ if(roadNetwork(s).has(i))return 'Na silnici nelze postavit budovu.';
+ if(s.routes.some(r=>r.path.slice(1,-1).includes(i)))return 'Tady vede turistická trasa.';
+ if(flow(s).wet.has(i))return 'Budovu nelze postavit přímo do řeky.';
+ const slope=Math.max(...neighbors(i).map(j=>Math.abs(s.heights[i]-s.heights[j])));
+ if(slope>2.7)return 'Příliš strmý svah. Uprav nejprve terén.';
+ if(['parking','depot','pickup'].includes(type)){
+  if(slope>1.4)return 'Tato stavba potřebuje rovnější terén.';
+  if(!neighbors(i).some(j=>roadNetwork(s).has(j)))return 'Stavba musí přiléhat k silnici.';
+ }
+ if(type==='pickup'&&!nearWater(s,i,2.5))return 'Svozovou zastávku postav co nejblíže k řece.';
+ if(type==='boat'&&!nearWater(s,i,2))return 'Půjčovna lodí musí být do 2 polí od vody.';
+ if(type==='ski'&&s.heights[i]<snowline(s)-3.4)return 'Půjčovna lyží patří k úpatí zasněžených svahů.';
+ return '';
+}
+export function liftPath(s,bottom,top){
+ if(bottom===top||dist(bottom,top)<3||dist(bottom,top)>27)return null;
+ if(!snowy(s,bottom)||!snowy(s,top)||s.heights[top]-s.heights[bottom]<.65)return null;
+ const water=flow(s),roads=roadNetwork(s);
+ if([bottom,top].some(i=>water.wet.has(i)||roads.has(i)||s.buildings.some(b=>b.i===i)||s.lifts.some(l=>l.bottom===i||l.top===i)))return null;
+ const [x,z]=coords(bottom),[u,v]=coords(top),steps=Math.max(Math.abs(u-x),Math.abs(v-z)),path=[];
+ for(let k=0;k<=steps;k++){const i=idx(Math.round(x+(u-x)*k/steps),Math.round(z+(v-z)*k/steps));if(path.at(-1)!==i)path.push(i);}
+ return path.length>=4?path:null;
+}
+export function liftCost(path){return LIFT.baseCost+path.length*LIFT.cost;}
+export function liftValid(s,l,water=flow(s)){
+ return l.path.length>=4&&snowy(s,l.bottom)&&snowy(s,l.top)&&!water.wet.has(l.bottom)&&!water.wet.has(l.top)&&s.heights[l.top]-s.heights[l.bottom]>=.65;
+}
+export function liftRiders(s,id){return s.tourists.filter(t=>t.phase==='liftRide'&&t.plan.lift===id).length;}
+export function liftQueue(s,id){return s.tourists.filter(t=>t.phase==='liftWaiting'&&t.plan.lift===id).length;}
+// An undirected edge key for crossing and duplicate-edge checks.
+const edgeKey=(a,b)=>a<b?a+':'+b:b+':'+a;
+function crossingEdge(a,b){
+ const [x,z]=coords(a),[u,v]=coords(b);
+ return x!==u&&z!==v?edgeKey(idx(x,v),idx(u,z)):null;
+}
+export function bikeLoopValid(path){
+ if(!path||path.length<9||path[0]!==path.at(-1)||new Set(path.slice(0,-1)).size!==path.length-1)return false;
+ const edges=new Set();
+ for(let k=1;k<path.length;k++){
+  const a=path[k-1],b=path[k],crossing=crossingEdge(a,b);
+  if(dist(a,b)>Math.SQRT2||a===b||edges.has(edgeKey(a,b))||(crossing&&edges.has(crossing)))return false;
+  edges.add(edgeKey(a,b));
+ }
+ return true;
+}
+export const rentalType=type=>type==='lake'?'boat':type;
+export const MIN_RENT_PRICE=0,MAX_RENT_PRICE=1500;
+export const rentalProducts=type=>type==='boat'?['boat','lake']:type==='bike'||type==='ski'?[type]:[];
+export const defaultRentalPrices=type=>Object.fromEntries(rentalProducts(type).map(k=>[k,ROUTES[k].price]));
+export function rentalPrice(s,type,id){
+ const b=s.buildings.find(b=>b.id===id&&b.type===rentalType(type));
+ const price=b?.prices?.[type];
+ return Number.isInteger(price)&&price>=MIN_RENT_PRICE&&price<=MAX_RENT_PRICE?price:ROUTES[type].price;
+}
+export function routePriceRange(s,r,options=tripOptions(s,r)){
+ const prices=[...new Set(options.map(o=>rentalPrice(s,r.type,o.rental)))].sort((a,b)=>a-b);
+ return {min:prices[0]??ROUTES[r.type].price,max:prices.at(-1)??ROUTES[r.type].price};
+}
+export function priceAppeal(type,price){
+ const fixed=type==='boat'?SHUTTLE_FEE:type==='ski'?LIFT_FEE:0;
+ const ratio=(price+fixed)/(ROUTES[type].price+fixed);
+ // Compare the entire trip cost, not just the rental. A free rental still
+ // has limited demand; an expensive one remains possible but less appealing.
+ return Math.max(.035,Math.min(2.7,Math.exp(-1.65*(ratio-1))));
+}
+export const demandType=type=>type==='lake'?'boat':type;
+export function routeUnits(type,path){return type==='bike'||type==='lake'?path.length-1:path.length;}
+export function lakeShore(s,i,water=flow(s)){
+ return water.lakes.some(l=>l.cells.includes(i))&&!snowy(s,i)&&neighbors(i).some(j=>!water.wet.has(j)&&!snowy(s,j)&&Math.abs(s.heights[j]-(water.surface.get(i)??s.heights[i]))<2.1);
+}
+export function lakeRouteValid(s,path,water=flow(s)){
+ if(!path||path.length<5||path.length>56||path[0]!==path.at(-1)||!lakeShore(s,path[0],water))return false;
+ const lake=water.lakes.find(l=>l.cells.includes(path[0]));if(!lake)return false;
+ const cells=new Set(lake.cells);
+ return new Set(path).size>=3&&path.every(i=>cells.has(i)&&!snowy(s,i))&&path.slice(1).every((j,k)=>dist(path[k],j)===1);
+}
+function lakeLoop(s,a,b,water){
+ if(!lakeShore(s,a,water)||dist(a,b)<2)return null;
+ const lake=water.lakes.find(l=>l.cells.includes(a)&&l.cells.includes(b));if(!lake)return null;
+ const cells=new Set(lake.cells.filter(i=>!snowy(s,i)));
+ if(!cells.has(b))return null;
+ function search(from,to,avoid=new Set(),edges=new Set()){
+  const q=[from],seen=new Set(q),prev=new Map();
+  for(let k=0;k<q.length;k++){
+   const i=q[k];if(i===to){const p=[i];while(p[0]!==from)p.unshift(prev.get(p[0]));return p;}
+   for(const j of neighbors(i,false)){if(!cells.has(j)||seen.has(j)||avoid.has(j)||edges.has(edgeKey(i,j)))continue;seen.add(j);prev.set(j,i);q.push(j);}
+  }
+  return null;
+ }
+ const out=search(a,b);if(!out)return null;
+ const alternative=search(b,a,new Set(out.slice(1,-1)),new Set(out.slice(1).map((j,k)=>edgeKey(out[k],j))));
+ const distinct=alternative?[...out,...alternative.slice(1)]:null;
+ if(distinct&&lakeRouteValid(s,distinct,water))return distinct;
+ const thereAndBack=[...out,...out.slice(0,-1).reverse()];
+ return lakeRouteValid(s,thereAndBack,water)?thereAndBack:null;
+}
+function bikeLoop(s,a,b,water){
+ if(dist(a,b)<4||dist(a,b)>23)return null;
+ const blocked=new Set([...s.buildings.filter(q=>q.i!==a||q.type!=='bike').map(q=>q.i),...s.lifts.flatMap(l=>[l.bottom,l.top])]);
+ const pass=i=>!blocked.has(i)&&!water.wet.has(i)&&!snowy(s,i);
+ if(!pass(a)||!pass(b))return null;
+ function find(from,to,avoid=new Set(),edges=new Set(),near=null){
+  const q=[from],cost=new Map([[from,0]]),prev=new Map(),seen=new Set();
+  while(q.length){
+   q.sort((u,v)=>cost.get(u)+dist(u,to)-cost.get(v)-dist(v,to));const i=q.shift();if(seen.has(i))continue;seen.add(i);
+   if(i===to){const p=[i];while(p[0]!==from)p.unshift(prev.get(p[0]));return p;}
+   for(const j of neighbors(i)){
+    if(seen.has(j)||avoid.has(j)||!pass(j)||Math.abs(s.heights[j]-s.heights[i])>1.05)continue;
+    const crossing=crossingEdge(i,j);if(edges.has(edgeKey(i,j))||(crossing&&edges.has(crossing)))continue;
+    const costNear=near&&j!==to?near[j]:0;
+    const c=cost.get(i)+dist(i,j)+Math.abs(s.heights[j]-s.heights[i])*.6+costNear;
+    if(c<(cost.get(j)??Infinity)){cost.set(j,c);prev.set(j,i);q.push(j);}
+   }
+  }
+  return null;
+ }
+ const out=find(a,b);if(!out)return null;
+ const avoid=new Set(out.slice(1,-1)),edges=new Set(out.slice(1).map((j,k)=>edgeKey(out[k],j)));
+ // Prefer a distinct return through the surrounding countryside, not a U-turn
+ // on the same road. Keep opposite diagonals from crossing the outbound leg.
+ const near=new Float32Array(N*N);
+ for(const i of out.slice(1,-1))for(let dz=-3;dz<=3;dz++)for(let dx=-3;dx<=3;dx++){
+  const [x,z]=coords(i),u=x+dx,v=z+dz;if(!inside(u,v))continue;
+  const j=idx(u,v),d=Math.hypot(dx,dz);near[j]=Math.max(near[j],Math.max(0,3.8-d)*1.1);
+ }
+ for(const bias of [near,null]){
+  const back=find(b,a,avoid,edges,bias);if(!back)continue;
+  const full=[...out,...back.slice(1)];
+  if(full.length<=56&&bikeLoopValid(full))return full;
+ }
+ return null;
+}
+export function routePath(s,type,a,b){
+ if(!Object.hasOwn(ROUTES,type)||a===b)return null;
+ const water=flow(s),{rivers,wet}=water;
+ if(type==='bike')return bikeLoop(s,a,b,water);
+ if(type==='lake')return lakeLoop(s,a,b,water);
+ if(type==='boat'){
+  for(const p of rivers){const u=p.indexOf(a),v=p.indexOf(b);if(u>=0&&v>u){const q=p.slice(u,v+1);if(q.every(i=>!snowy(s,i)))return q;}}
+  return null;
+ }
+ if(wet.has(a)||wet.has(b))return null;
+ if(type==='ski'&&(!snowy(s,a)||!snowy(s,b)||s.heights[a]<=s.heights[b]+.35))return null;
+ const q=[a], costs=new Map([[a,0]]), prev=new Map();let visited=new Set();
+ while(q.length){
+  q.sort((u,v)=>costs.get(u)+dist(u,b)-costs.get(v)-dist(v,b));let cur=q.shift();
+  if(visited.has(cur))continue;visited.add(cur);
+  if(cur===b){let p=[b];while(p[0]!==a)p.unshift(prev.get(p[0]));return p;}
+  for(const j of neighbors(cur)){
+   if(wet.has(j)||visited.has(j)||s.buildings.some(x=>x.i===j&&j!==b&&j!==a))continue;
+   const dh=s.heights[j]-s.heights[cur];
+   if(type==='bike'&&Math.abs(dh)>1.05)continue;
+   if(type==='ski'&&(!snowy(s,j)||dh>.10||dh<-2.5))continue;
+   const c=costs.get(cur)+dist(cur,j)+Math.abs(dh)*.3;
+   if(c<(costs.get(j)??Infinity)){costs.set(j,c);prev.set(j,cur);q.push(j);}
+  }
+ }
+ return null;
+}
+function physicalRoute(s,r,water=flow(s)){
+ if(!s.players.some(p=>p.id===r.owner)||!isTour(r)||r.path.length<3)return false;
+ if(r.type==='lake')return lakeRouteValid(s,r.path,water);
+ if(r.type==='boat')return r.path.every(i=>!snowy(s,i))&&water.rivers.some(q=>{let k=q.indexOf(r.path[0]);return k>=0&&r.path.every((v,i)=>q[k+i]===v)});
+ if(r.path.some(i=>water.wet.has(i)))return false;
+ if(r.type==='bike'&&(!bikeLoopValid(r.path)||r.path.some(i=>snowy(s,i))))return false;
+ if(r.type==='ski'&&r.path.some(i=>!snowy(s,i)))return false;
+ return r.path.slice(1).every((j,k)=>{let dh=s.heights[j]-s.heights[r.path[k]];return r.type==='ski'?dh<=.10&&dh>=-2.5:Math.abs(dh)<=1.05});
+}
+// Short pedestrian path. Boat tourists can approach/leave the river from a bank;
+// no walking across flooded terrain except a built road/bridge.
+function walkPath(s,a,b,water=flow(s),graph=roadNetwork(s)){
+ if(a===b)return [a];
+ const q=[a],cost=new Map([[a,0]]),prev=new Map(),seen=new Set();
+ while(q.length){
+  q.sort((u,v)=>cost.get(u)+dist(u,b)-cost.get(v)-dist(v,b));const i=q.shift();if(seen.has(i))continue;seen.add(i);
+  if(i===b){let p=[b];while(p[0]!==a)p.unshift(prev.get(p[0]));return p;}
+  for(const j of neighbors(i)){
+   if(seen.has(j))continue;
+   if(j!==b&&water.wet.has(j)&&!graph.has(j))continue;
+   if(j!==b&&s.buildings.some(k=>k.i===j&&j!==a))continue;
+   const dh=Math.abs(s.heights[i]-s.heights[j]);if(dh>2.7&&!graph.get(i)?.has(j))continue;
+   const c=cost.get(i)+dist(i,j)+dh*.2;
+   if(c<(cost.get(j)??Infinity)){cost.set(j,c);prev.set(j,i);q.push(j);}
+  }
+ }
+ return null;
+}
+const planCache=new WeakMap();
+export function tripOptions(s,r,water=flow(s),graph=roadNetwork(s)){
+ let c=planCache.get(s);if(!c||c.version!==s.version){c={version:s.version,plans:new Map(),base:new Map()};planCache.set(s,c);}
+ if(c.plans.has(r.id))return c.plans.get(r.id);
+ const options=[];let baseAccess=false;
+ if(physicalRoute(s,r,water)){
+  const baseEnd=r.type==='ski'?r.path.at(-1):r.path[0];
+  const facilities=s.buildings.filter(b=>b.owner===r.owner&&b.type===rentalType(r.type)&&!water.wet.has(b.i)&&dist(b.i,baseEnd)<=4.2);
+  for(const rental of facilities){
+   for(const parking of s.buildings.filter(b=>b.owner===r.owner&&b.type==='parking'&&dist(b.i,rental.i)<=3.2&&!water.wet.has(b.i))){
+    const road=roadToParking(s,parking,graph);if(!road)continue;
+    const toRental=walkPath(s,parking.i,rental.i,water,graph);
+    if(!toRental)continue;
+    if(r.type==='ski'){
+     baseAccess=true;
+     for(const lift of s.lifts.filter(l=>l.owner===r.owner&&liftValid(s,l,water)&&dist(l.bottom,baseEnd)<=2.3&&dist(l.top,r.path[0])<=2.3&&dist(l.bottom,rental.i)<=3.4&&dist(l.bottom,parking.i)<=4.5)){
+      const toLift=walkPath(s,rental.i,lift.bottom,water,graph),toStart=walkPath(s,lift.top,r.path[0],water,graph),back=walkPath(s,baseEnd,parking.i,water,graph);
+      if(!toLift||!toStart||!back)continue;
+      options.push({rental:rental.id,parking:parking.id,road,toRental,toLift,toStart,back,lift:lift.id,liftPath:[...lift.path]});
+     }
+     continue;
+    }
+    const toStart=walkPath(s,rental.i,r.path[0],water,graph);if(!toStart)continue;
+    baseAccess=true;
+    if(r.type==='boat'){
+     const depots=s.buildings.filter(b=>b.owner===r.owner&&b.type==='depot'&&dist(b.i,rental.i)<=5&&dist(b.i,parking.i)<=4.2&&!water.wet.has(b.i));
+     const stops=s.buildings.filter(b=>b.owner===r.owner&&b.type==='pickup'&&dist(b.i,r.path.at(-1))<=2.5&&!water.wet.has(b.i));
+     for(const depot of depots)for(const pickup of stops){
+      const shuttleRoad=roadBetween(s,depot,pickup,graph,water);
+      if(!shuttleRoad)continue;
+      const toPickup=walkPath(s,r.path.at(-1),pickup.i,water,graph),back=walkPath(s,depot.i,parking.i,water,graph);
+      if(!toPickup||!back)continue;
+      options.push({rental:rental.id,parking:parking.id,road,toRental,toStart,back,depot:depot.id,pickup:pickup.id,toPickup,shuttleRoad});
+     }
+    }else{
+     const back=walkPath(s,r.path.at(-1),rental.i,water,graph);if(!back)continue;
+     if(r.type==='lake')options.push({rental:rental.id,parking:parking.id,road,toRental,toStart,toReturn:back,back:[...toRental].reverse()});
+     else options.push({rental:rental.id,parking:parking.id,road,toRental,toStart,back:[...back,...toRental.slice(0,-1).reverse()]});
+    }
+   }
+  }
+ }
+ options.sort((a,b)=>a.road.length+a.toRental.length+(a.shuttleRoad?.length||0)*.6-b.road.length-b.toRental.length-(b.shuttleRoad?.length||0)*.6);
+ c.plans.set(r.id,options);c.base.set(r.id,baseAccess);return options;
+}
+export function routeActive(s,r,water=flow(s)){return tripOptions(s,r,water).length>0;}
+// Reviews are written once by real customers after returning to their car.
+// The latest 24 opinions keep reputation responsive to changes in service.
+export const REVIEW_LIMIT=24;
+
+// Statistics count actual rental customers and all completed reviews, independent
+// of the rolling reputation window and even after an attraction is demolished.
+export const STATS_DAYS=7;
+const emptyDay=day=>({day,visits:0,revenue:0,reviews:0,stars:0});
+export function createPlayerStats(day=1){
+ return {visits:0,reviews:0,stars:0,days:[emptyDay(day)]};
+}
+function dayStats(p,day){
+ const stats=p.stats??=createPlayerStats(day),days=stats.days;
+ const last=days.at(-1)?.day??day-1;
+ for(let d=Math.max(last+1,day-STATS_DAYS+1);d<=day;d++)days.push(emptyDay(d));
+ if(days.length>STATS_DAYS)days.splice(0,days.length-STATS_DAYS);
+ return days.at(-1);
+}
+export function companyStats(p,day){
+ const stats=p?.stats??createPlayerStats(day);
+ const today=stats.days.find(d=>d.day===day)??emptyDay(day);
+ return {visits:stats.visits,reviews:stats.reviews,average:stats.reviews?stats.stars/stats.reviews:null,
+  today,days:stats.days.filter(d=>d.day>=day-STATS_DAYS+1&&d.day<=day),active:p?.visitors??0,total:p?.total??0};
+}
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+function randomUnit(seed,tick,salt=0){
+ let n=(seed^Math.imul(tick+1,0x9e3779b1)^Math.imul(salt+1,0x85ebca6b))>>>0;
+ n=Math.imul(n^(n>>>16),0x7feb352d);n=Math.imul(n^(n>>>15),0x846ca68b);
+ return ((n^(n>>>16))>>>0)/4294967296;
+}
+export function attractionQuality(s,r){
+ const length=routeUnits(r.type,r.path),target={boat:17,lake:14,bike:22,ski:12}[r.type]||12;
+ const heights=r.path.map(i=>s.heights[i]),range=Math.max(...heights)-Math.min(...heights);
+ const lengthScore=clamp(length/target,0,1),variety=r.type==='lake'?clamp(new Set(r.path).size/9,0,1):clamp(range/(r.type==='ski'?3.2:r.type==='boat'?2.4:2.1),0,1);
+ return clamp(.22+.60*lengthScore+.18*variety,0,1);
+}
+export function reviewSummary(s,r){
+ const book=s.reviews?.[r.id],recent=book?.recent||[],count=book?.count||0;
+ const sum=recent.reduce((a,q)=>a+q.stars,0);
+ return {count,average:recent.length?sum/recent.length:null,recent,
+  reputation:(sum+3.2*3)/(recent.length+3)};
+}
+export function reviewCustomer(s,r,t){
+ if(t.reviewed||!t.paid||!t.finishedActivity||(r.type==='boat'&&!t.shuttlePaid)||(r.type==='ski'&&!t.liftPaid))return null;
+ const wait=t.waitTicks||0,quality=attractionQuality(s,r);
+ const walk=(t.plan?.toRental?.length||1)+(t.plan?.toStart?.length||1)+(t.plan?.back?.length||1)+(t.plan?.toReturn?.length||1)-4;
+ const waitPenalty=clamp((wait-10)*.048,0,2.4),walkPenalty=clamp((walk-8)*.06,0,.70);
+ const variation=(randomUnit(s.demandSeed??1,t.id,71)-.5)*.8;
+ const fixed=r.type==='boat'?SHUTTLE_FEE:r.type==='ski'?LIFT_FEE:0;
+ const charged=t.rentalFee??ROUTES[r.type].price;
+ const valuePenalty=clamp((charged-ROUTES[r.type].price)/(ROUTES[r.type].price+fixed)*.65,0,1.5);
+ // A good trip usually earns four stars; five require exceptional quality and little inconvenience.
+ const stars=clamp(Math.round(2.04+quality*2.58-waitPenalty-walkPenalty-valuePenalty+variation),1,5);
+ let reason;
+ if(valuePenalty>=.40&&valuePenalty>=waitPenalty&&valuePenalty>=walkPenalty)reason='Cena byla příliš vysoká.';
+ else if(waitPenalty>=.50&&waitPenalty>=walkPenalty)reason=r.type==='boat'?'Dlouhé čekání na svoz.':'Dlouhá fronta u lanovky.';
+ else if(walkPenalty>=.30)reason='Příliš daleko k nástupu nebo parkovišti.';
+ else if(quality<.58)reason='Trasa mohla být delší a zajímavější.';
+ else if(stars>=5)reason='Skvělý výlet, rád se vrátím!';
+ else if(stars>=4)reason='Pěkná trasa a pohodlné zázemí.';
+ else reason='Výlet byl dobrý, ale je co zlepšit.';
+ const review={stars,reason,day:s.day,wait:Math.round(wait*.5),visitor:t.id};
+ s.reviews??={};
+ const book=s.reviews[r.id]??={count:0,recent:[]};
+ book.count++;book.recent.unshift(review);if(book.recent.length>REVIEW_LIMIT)book.recent.length=REVIEW_LIMIT;
+ const p=s.players.find(p=>p.id===r.owner);
+ if(p){const daily=dayStats(p,s.day);p.stats.reviews++;p.stats.stars+=stars;daily.reviews++;daily.stars+=stars;}
+ t.reviewed=true;t.reviewStars=stars;return review;
+}
+const DEMAND_INTERVAL={boat:10,bike:9,ski:10};
+const DEMAND_OFFSET={boat:0,bike:3,ski:6};
+export function demandWave(s,type){
+ type=demandType(type);
+ const phase=(s.tick/96)+(DEMAND_OFFSET[type]||0)*.087;
+ const pulse=.5+.5*Math.sin(phase*Math.PI*2);
+ const cycle=.72+.28*Math.sin((s.tick/440+.15)*Math.PI*2);
+ return (.24+1.26*pulse)*cycle;
+}
+export function demandWeight(s,r,option=null){
+ const reviews=reviewSummary(s,r),quality=attractionQuality(s,r);
+ const offices=s.buildings.filter(b=>b.owner===r.owner&&b.type==='office').length;
+ const lodges=s.buildings.filter(b=>b.owner===r.owner&&b.type==='lodge').length;
+ const promotion=1+.24*Math.min(3,offices)+.15*Math.min(2,lodges);
+ const price=option?rentalPrice(s,r.type,option.rental):routePriceRange(s,r).min;
+ return (.28+.38*quality)*Math.exp((reviews.reputation-3.2)*.94)*demandWave(s,r.type)*promotion*priceAppeal(r.type,price);
+}
+// The outside option (weight 1) means potential visitors can choose not to
+// book anything. Same-sport businesses compete for one shared visitor pool.
+export function attractionDemand(s,r,water=flow(s)){
+ if(!routeActive(s,r,water))return {weight:0,share:0,label:'Mimo provoz'};
+ const weight=demandWeight(s,r);
+ const total=1+s.routes.filter(q=>demandType(q.type)===demandType(r.type)&&routeActive(s,q,water)).reduce((sum,q)=>sum+demandWeight(s,q),0);
+ const share=weight/total;
+ return {weight,share,label:share<.16?'Nízký':share<.34?'Střední':share<.58?'Vysoký':'Velmi vysoký'};
+}
+export function routeStats(s,r,water=flow(s)){
+ const options=tripOptions(s,r,water),active=options.length>0;
+ const tourists=(s.tourists||[]).filter(t=>t.route===r.id&&t.phase!=='carOut');
+ const lots=[...new Set(options.map(o=>o.parking))],free=lots.reduce((a,id)=>a+Math.max(0,PARK_CAPACITY-parkingUsed(s,id)),0);
+ const facility=s.buildings.some(b=>b.owner===r.owner&&b.type===rentalType(r.type)&&dist(b.i,r.type==='ski'?r.path.at(-1):r.path[0])<=4.2&&!water.wet.has(b.i));
+ let shuttleReason='Ověř silniční spojení minibusu a přístup k řece';
+ const depots=s.buildings.filter(b=>b.owner===r.owner&&b.type==='depot'&&!water.wet.has(b.i));
+ const stops=s.buildings.filter(b=>b.owner===r.owner&&b.type==='pickup'&&dist(b.i,r.path.at(-1))<=2.5&&!water.wet.has(b.i));
+ if(!depots.some(d=>s.buildings.some(b=>b.owner===r.owner&&b.type==='boat'&&dist(b.i,r.path[0])<=4.2&&dist(b.i,d.i)<=5)&&s.buildings.some(b=>b.owner===r.owner&&b.type==='parking'&&dist(b.i,d.i)<=4.2)))shuttleReason='Chybí minibus u půjčovny a parkoviště';
+ else if(!stops.length)shuttleReason='Chybí zastávka u konce vodácké trasy';
+ const reason=active?(free?'Přijímá turisty':'Parkoviště plné'):!physicalRoute(s,r,water)?(r.type==='lake'?'Okruh není celý na stejném nezamrzlém jezeře':'Trasa je neprůjezdná'):!facility?(r.type==='ski'?'Chybí půjčovna lyží dole u konce sjezdovky':'Chybí zázemí u začátku'):r.type==='ski'&&planCache.get(s)?.base.get(r.id)?'Chybí lanovka z dolní stanice nahoru':r.type==='boat'&&planCache.get(s)?.base.get(r.id)?shuttleReason:'Chybí dostupné parkoviště do 3 polí od zázemí';
+ return {active,price:routePriceRange(s,r,options),reviews:reviewSummary(s,r),demand:attractionDemand(s,r,water),quality:attractionQuality(s,r),visitors:tourists.length,revenue:tourists.filter(t=>t.paid).reduce((sum,t)=>sum+(t.rentalFee??ROUTES[r.type].price),0),free,capacity:lots.length*PARK_CAPACITY,reason,
+  waiting:tourists.filter(t=>t.phase==='waiting').length,onboard:tourists.filter(t=>t.phase==='shuttle').length,liftWaiting:tourists.filter(t=>t.phase==='liftWaiting').length,liftRiding:tourists.filter(t=>t.phase==='liftRide').length};
+}
+export const PHASES=['carIn','walkToRental','walkToStart','walkToLift','liftWaiting','liftRide','activity','walkToPickup','waiting','shuttle','lakeReturn','walkBack','carOut'];
+export function touristSpeed(t){return t.phase==='waiting'||t.phase==='shuttle'||t.phase==='liftWaiting'?0:t.phase==='liftRide'?LIFT_SPEED:t.phase==='carIn'||t.phase==='carOut'?1.65:t.phase==='activity'?(t.type==='boat'?.93:t.type==='lake'?.75:t.type==='bike'?1.35:t.type==='ski'?1.5:.7):.8}
+function beginPhase(t,phase,path){t.phase=phase;t.path=path;t.progress=0;}
+function samePath(a,b){return !!a===!!b&&(!a||(a.length===b.length&&a.every((i,k)=>i===b[k])));}
+function samePlan(a,b){return a.parking===b.parking&&a.rental===b.rental&&a.depot===b.depot&&a.pickup===b.pickup&&a.lift===b.lift&&['road','toRental','toStart','back','toPickup','shuttleRoad','toLift','liftPath','toReturn'].every(k=>samePath(a[k],b[k]));}
+function income(s,p,amount,earns){p.cash=Math.max(0,p.cash+amount);if(amount>0){p.total+=amount;dayStats(p,s.day).revenue+=amount;}earns.set(p.id,(earns.get(p.id)||0)+amount);}
+export function syncShuttles(s){
+ s.shuttles??=[];
+ const depots=s.buildings.filter(b=>b.type==='depot');
+ s.shuttles=s.shuttles.filter(bus=>depots.some(d=>d.id===bus.depot));
+ for(const d of depots)if(!s.shuttles.some(b=>b.depot===d.id))s.shuttles.push({depot:d.id,owner:d.owner,phase:'idle',path:[d.i],progress:0,pickup:null,passengers:[],trips:0});
+}
+function busIdle(bus,depot,keepPose=false){
+ bus.phase='idle';
+ if(!keepPose||bus.path.at(-1)!==depot.i){bus.path=[depot.i];bus.progress=0;}
+ bus.pickup=null;bus.passengers=[];bus.returnPath=null;bus.loadUntil=null;bus.unloadAt=null;
+ bus.turnPath=null;bus.turnPhase=null;bus.turnProgress=0;
+}
+function departShuttle(bus,path,phase){
+ if(bus.path.length>1&&bus.path.at(-1)===path[0]&&bus.progress===bus.path.length-1){
+  bus.phase='turning';bus.turnPath=path;bus.turnPhase=phase;bus.turnProgress=0;
+ }else{bus.phase=phase;bus.path=path;bus.progress=0;}
+}
+function waitingFor(s,bus,pickup=null){return s.tourists.filter(t=>t.phase==='waiting'&&t.plan.depot===bus.depot&&(pickup===null||t.plan.pickup===pickup)).sort((a,b)=>a.waitSince-b.waitSince||a.id-b.id);}
+function advanceShuttles(s,water,graph,earns){
+ syncShuttles(s);
+ for(const bus of s.shuttles){
+  const depot=s.buildings.find(b=>b.id===bus.depot),p=s.players.find(p=>p.id===bus.owner);
+  if(!depot||!p)continue;
+  bus.passengers=bus.passengers.filter(id=>s.tourists.some(t=>t.id===id&&t.phase==='shuttle'));
+  if(bus.phase!=='idle'&&bus.version!==s.version){
+   const stop=s.buildings.find(b=>b.id===bus.pickup);
+   const path=roadBetween(s,depot,stop,graph,water);
+   const previous=bus.returnPath?[...bus.returnPath].reverse():null;
+   if(!path||!samePath(path,previous)){
+    // An edited/removed route cancels only the affected ride, frees reservations,
+    // and resets the vehicle instead of leaving invisible stuck passengers.
+    const ids=new Set(bus.passengers);s.tourists=s.tourists.filter(t=>!ids.has(t.id));busIdle(bus,depot);
+   }
+   bus.version=s.version;
+  }
+  if(bus.phase==='idle'){
+   const queue=waitingFor(s,bus);if(!queue.length)continue;
+   const first=queue[0],group=waitingFor(s,bus,first.plan.pickup);
+   if(group.length<SHUTTLE_CAPACITY&&s.tick-first.waitSince<4)continue;
+   bus.pickup=first.plan.pickup;const outbound=[...first.plan.shuttleRoad];bus.returnPath=[...outbound].reverse();departShuttle(bus,outbound,'outbound');bus.version=s.version;
+   income(s,p,-SHUTTLE_COST,earns);p.shuttleCost=(p.shuttleCost||0)+SHUTTLE_COST;
+   continue;
+  }
+  if(bus.phase==='turning'){
+   bus.turnProgress=Math.min(1,bus.turnProgress+.5);
+   if(bus.turnProgress>=1){bus.phase=bus.turnPhase;bus.path=bus.turnPath;bus.progress=0;bus.turnPath=null;bus.turnPhase=null;bus.turnProgress=0;}
+   continue;
+  }
+  if(bus.phase==='outbound'||bus.phase==='returning'){
+   bus.progress=Math.min(bus.path.length-1,bus.progress+SHUTTLE_SPEED);
+   if(bus.progress<bus.path.length-1)continue;
+   // Maintain the exact final position and path while parked.
+   if(bus.phase==='outbound'){bus.phase='loading';bus.loadUntil=s.tick+5;continue;}
+   bus.phase='unloading';bus.unloadAt=s.tick+1;continue;
+  }
+  if(bus.phase==='loading'){
+   const t=bus.passengers.length<SHUTTLE_CAPACITY?waitingFor(s,bus,bus.pickup)[0]:null;
+   if(t){beginPhase(t,'shuttle',[t.plan.toPickup.at(-1)]);bus.passengers.push(t.id);}
+   if(bus.passengers.length>=SHUTTLE_CAPACITY||s.tick>=bus.loadUntil)departShuttle(bus,[...bus.returnPath],'returning');
+   continue;
+  }
+  if(bus.phase==='unloading'){
+   if(s.tick<bus.unloadAt)continue;
+   // One customer and one boat leave every second. Never send the van away
+   // before its final passenger has been unloaded.
+   if(!bus.passengers.length){bus.trips++;busIdle(bus,depot,true);continue;}
+   const id=bus.passengers.shift(),t=s.tourists.find(t=>t.id===id&&t.phase==='shuttle');
+   if(t){
+    if(!t.shuttlePaid){income(s,p,SHUTTLE_FEE,earns);p.shuttleRevenue=(p.shuttleRevenue||0)+SHUTTLE_FEE;p.shuttlePassengers=(p.shuttlePassengers||0)+1;t.shuttlePaid=true;}
+    const [x,z]=coords(depot.i),[u,v]=coords(bus.path.at(-2)??depot.i),d=Math.hypot(x-u,z-v)||1;
+    t.shuttleExit=[(z-v)/d*.29,(u-x)/d*.29];
+    beginPhase(t,'walkBack',t.plan.back);
+   }
+   bus.unloadAt=s.tick+2;
+  }
+ }
+}
+export function advance(s){
+ s.tick++;if(s.tick%64===0)s.day++;
+ const water=flow(s),graph=roadNetwork(s);
+ s.tourists??=[];s.roads??=[];s.shuttles??=[];
+ const earns=new Map();
+ for(const t of [...s.tourists]){
+  const r=s.routes.find(r=>r.id===t.route),p=s.players.find(p=>p.id===t.owner);
+  // If construction changes a planned trip, remove that trip cleanly and
+  // release its reservation; do not generate phantom visitors or a second fee.
+  if(!r||!p||!s.buildings.some(b=>b.id===t.parking)||!s.buildings.some(b=>b.id===t.rental)){s.tourists=s.tourists.filter(q=>q!==t);continue;}
+  if(t.version!==s.version){
+   const current=tripOptions(s,r,water,graph).find(o=>samePlan(o,t.plan));
+   if(!current||!samePath(r.path,t.activity)){s.tourists=s.tourists.filter(q=>q!==t);continue;}t.version=s.version;
+  }
+  if(t.phase==='waiting'||t.phase==='shuttle'||t.phase==='liftWaiting'){
+   if(t.phase!=='shuttle'||s.shuttles.some(b=>b.passengers.includes(t.id)&&b.phase!=='returning'))t.waitTicks=(t.waitTicks||0)+1;
+   continue;
+  }
+  t.progress+=touristSpeed(t);
+  if(t.progress<Math.max(0,t.path.length-1))continue;
+  if(t.phase==='carIn')beginPhase(t,'walkToRental',t.plan.toRental);
+  else if(t.phase==='walkToRental'){
+   // The customer reached the outfitter and pays exactly once.
+   if(!t.paid){const fee=t.rentalFee??ROUTES[t.type].price;t.rentalFee=fee;t.paid=true;dayStats(p,s.day).visits++;p.stats.visits++;income(s,p,fee,earns);}
+   if(t.type==='ski')beginPhase(t,'walkToLift',t.plan.toLift);else beginPhase(t,'walkToStart',t.plan.toStart);
+  }
+  else if(t.phase==='walkToLift'){beginPhase(t,'liftWaiting',[t.plan.liftPath[0]]);t.waitSince=s.tick;}
+  else if(t.phase==='liftRide')beginPhase(t,'walkToStart',t.plan.toStart);
+  else if(t.phase==='walkToStart')beginPhase(t,'activity',t.activity);
+  else if(t.phase==='activity'){t.finishedActivity=true;if(t.type==='boat')beginPhase(t,'walkToPickup',t.plan.toPickup);else if(t.type==='lake')beginPhase(t,'lakeReturn',t.plan.toReturn);else beginPhase(t,'walkBack',t.plan.back);}
+  else if(t.phase==='walkToPickup'){beginPhase(t,'waiting',[t.plan.toPickup.at(-1)]);t.waitSince=s.tick;}
+  else if(t.phase==='lakeReturn')beginPhase(t,'walkBack',t.plan.back);
+  else if(t.phase==='walkBack'){
+   reviewCustomer(s,r,t);
+   beginPhase(t,'carOut',[...t.plan.road].reverse());
+  }
+  else s.tourists=s.tourists.filter(q=>q!==t);
+ }
+ // The real lift carries skiers up from the base; capacity limits boarding.
+ for(const lift of s.lifts){
+  if(!liftValid(s,lift,water)||liftRiders(s,lift.id)>=LIFT_CAPACITY)continue;
+  if((s.tick+lift.id)%2!==0)continue;
+  const waiting=s.tourists.filter(t=>t.phase==='liftWaiting'&&t.plan.lift===lift.id&&t.waitSince<s.tick).sort((a,b)=>a.waitSince-b.waitSince||a.id-b.id);
+  if(!waiting.length)continue;
+  const t=waiting[0],p=s.players.find(p=>p.id===t.owner);if(!p)continue;
+  if(!t.liftPaid){income(s,p,LIFT_FEE,earns);p.liftRevenue=(p.liftRevenue||0)+LIFT_FEE;p.liftPassengers=(p.liftPassengers||0)+1;t.liftPaid=true;}
+  beginPhase(t,'liftRide',t.plan.liftPath);
+ }
+ advanceShuttles(s,water,graph,earns);
+ // A shared, wave-like flow of potential visitors for each sport. At each
+ // opportunity they choose among open, available attractions or stay home.
+ for(const type of Object.keys(DEMAND_INTERVAL)){
+  const salt=DEMAND_OFFSET[type];
+  if((s.tick+salt)%DEMAND_INTERVAL[type]!==0)continue;
+  if(s.tourists.length>=180)break;
+  const candidates=[];
+  for(const r of s.routes.filter(r=>demandType(r.type)===type)){
+   const available=tripOptions(s,r,water,graph).filter(o=>parkingUsed(s,o.parking)<PARK_CAPACITY&&!s.tourists.some(t=>t.phase==='carIn'&&t.path[0]===o.road[0]&&t.progress<2));
+   if(!available.length)continue;
+   const load=id=>s.tourists.filter(t=>t.plan.depot===id&&t.phase!=='carOut'&&t.phase!=='walkBack').length;
+   available.sort((a,b)=>rentalPrice(s,r.type,a.rental)-rentalPrice(s,r.type,b.rental)||(r.type==='boat'?load(a.depot)-load(b.depot):0)+.25*(parkingUsed(s,a.parking)-parkingUsed(s,b.parking)));
+   candidates.push({r,option:available[0],weight:demandWeight(s,r,available[0])});
+  }
+  let pick=randomUnit(s.demandSeed??1,s.tick,salt)*(1+candidates.reduce((a,c)=>a+c.weight,0))-1;
+  if(pick<0)continue;let chosen=null;
+  for(const c of candidates){pick-=c.weight;if(pick<=0){chosen=c;break;}}
+  if(!chosen)continue;const {r,option}=chosen;
+  const taken=new Set(s.tourists.filter(t=>t.parking===option.parking&&t.phase!=='carOut').map(t=>t.slot));
+  const slot=Array.from({length:PARK_CAPACITY},(_,i)=>i).find(i=>!taken.has(i));
+  const t={id:s.nextId++,owner:r.owner,route:r.id,type:r.type,rental:option.rental,parking:option.parking,slot,plan:option,activity:[...r.path],version:s.version,rentalFee:rentalPrice(s,r.type,option.rental),paid:false,waitTicks:0,finishedActivity:false,reviewed:false};
+  beginPhase(t,'carIn',option.road);s.tourists.push(t);
+ }
+ for(const p of s.players){
+  dayStats(p,s.day);
+  const revenue=earns.get(p.id)||0;
+  p.periodIncome=(p.periodIncome||0)+revenue;
+  if(s.tick%8===0){const upkeep=s.buildings.filter(b=>b.owner===p.id).reduce((a,b)=>a+(b.type==='office'?4:b.type==='depot'?3:b.type==='parking'||b.type==='pickup'?1:2),0);const liftUpkeep=s.lifts.filter(l=>l.owner===p.id).length*3;p.cash=Math.max(0,p.cash-upkeep-liftUpkeep);p.lastIncome=p.periodIncome-upkeep-liftUpkeep;p.periodIncome=0;}
+  p.visitors=s.tourists.filter(t=>t.owner===p.id&&t.phase!=='carOut').length;
+ }
+}

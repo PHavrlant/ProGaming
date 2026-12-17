@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="cs">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><meta name="theme-color" content="#172c2c"><title>Pohoda Tycoon</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="app">
+<header class="topbar"><div class="brand"><div class="brand-mark">▲<span>∿</span></div><div><b>POHODA <span>TYCOON</span></b><small>TURISTICKÉ PODNIKÁNÍ</small></div></div><div class="top-stats"><div class="metric money"><small>Kapitál</small><strong id="cash">—</strong><span id="income"></span></div><div class="metric"><small>Aktivní turisté</small><strong id="visitors">—</strong></div><div class="metric day"><small>Den</small><strong id="day">1</strong></div></div><div class="room"><button class="roomcode" id="copyRoom" title="Kopírovat kód místnosti"><small>MÍSTNOST</small><b id="roomCode">—</b></button><button id="leave" class="iconBtn" title="Menu" aria-label="Menu">☰</button></div></header>
+<main class="world">
+<canvas id="map" aria-label="Interaktivní 3D mapa hor"></canvas>
+<div class="landscape"><span>✦</span> HORSKÉ ÚDOLÍ <span class="divider"></span><span id="altitude">Nadmořská výška —</span></div>
+<aside class="control panel">
+ <div class="panel-top"><span class="dot"></span><span id="companyName">Tvoje kancelář</span><button id="collapse" class="mini" aria-label="Sbalit panel">−</button></div>
+ <div id="panelBody">
+ <nav id="tabs"><button class="active" data-tab="build">⌂<span>Stavby</span></button><button data-tab="route">↝<span>Doprava</span></button><button data-tab="terrain">⛰<span>Terén</span></button><button data-tab="overview">◫<span>Přehled</span></button></nav>
+ <div class="panel-content" id="tools"></div>
+ <div class="panel-footer"><button id="inspect" class="secondary active">⌖ Prozkoumat</button><button id="remove" class="secondary">× Zbourat</button></div>
+ </div>
+</aside>
+<aside class="ranking panel">
+ <div class="rank-head"><b>Společné údolí</b><span id="playerCount">0/6</span></div>
+ <div id="players"></div><div class="rank-foot"><i class="live-dot"></i><span id="connection">Připojování</span></div>
+</aside>
+<div id="notice" class="notice" role="status"></div>
+<div class="map-bottom">
+ <div class="map-key panel"><span><i style="background:#56bac5"></i> Voda</span><span><i style="background:#687475"></i> Silnice</span><span><i style="background:#edf5ee"></i> Sníh</span><span><i style="background:#7ca87d"></i> Les / louky</span></div>
+ <div class="hint panel" id="hint">Klikni na mapu pro zobrazení místa.</div>
+ <div class="camera panel"><button id="rotateL" title="Otočit doleva" aria-label="Otočit doleva">↶</button><button id="rotateR" title="Otočit doprava" aria-label="Otočit doprava">↷</button><button id="zoomOut" title="Oddálit" aria-label="Oddálit">−</button><button id="zoomIn" title="Přiblížit" aria-label="Přiblížit">+</button><button id="resetCam" title="Výchozí pohled" aria-label="Výchozí pohled">⌂</button></div>
+</div>
+<div id="detail" class="detail panel" hidden></div>
+</main>
+<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v2.0</b></span></footer>
+</div>
+<div id="menu" class="overlay">
+<div class="menu-card">
+<div class="menu-art">
+  <div class="mountain m1"></div><div class="mountain m2"></div><div class="mountain m3"></div><div class="sun"></div>
+  <div class="menu-brand"><div class="menu-emblem">▲<span>∿</span></div><h1>POHODA<br><em>TYCOON</em></h1><p>Vytvoř vlastní ráj pro dobrodruhy.</p></div>
+  <div class="menu-tags"><span>3D LOW POLY</span><span>1–6 HRÁČŮ</span></div>
+</div>
+<div class="menu-form"><h2>Vítej v horách</h2><p>Vybuduj kancelář, naplánuj dobrodružství a proměň údolí v turistickou destinaci.</p>
+<label for="name">Název tvé kanceláře</label><input id="name" maxlength="22" value="Pohoda Tours" placeholder="Např. Pohoda Tours" autocomplete="nickname">
+<button id="create" class="primary">Vytvořit údolí <span>→</span></button>
+<div class="or"><span></span> nebo se připoj <span></span></div>
+<label for="joinCode">Kód místnosti</label><div class="join-row"><input id="joinCode" maxlength="6" placeholder="ABC123" style="text-transform:uppercase"><button id="join" class="join">Připojit</button></div>
+<div id="menuError" class="error" role="alert"></div>
+<button id="resume" class="resume" hidden>← Zpět do hry</button>
+<small class="menu-note">Založ místnost i pro sólovou hru. Ostatním pošli kód místnosti.</small>
+</div></div>
+</div>
+<dialog id="priceDialog" class="price-dialog" aria-labelledby="priceHeading">
+ <form id="priceForm">
+  <h2 id="priceHeading">Ceník půjčovny</h2>
+  <p id="priceName"></p>
+  <div id="priceInputs"></div>
+  <p class="price-note">Každý stisk − nebo + změní cenu o 10 Kč. Ceny platí pro nové rezervace. Vyšší cena může snížit zájem i hodnocení. Svoz a lanovka mají pevné jízdné.</p>
+  <div id="priceError" class="error" role="alert"></div>
+  <div class="price-actions"><button type="button" class="secondary" id="priceCancel">Zrušit</button><button type="submit" class="primary" id="priceSave">Uložit ceny</button></div>
+ </form>
+</dialog>
+<script type="module" src="game.js"></script>
+</body></html>

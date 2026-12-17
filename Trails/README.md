@@ -1,0 +1,141 @@
+# POHODA TYCOON v2.0
+
+Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni sdílejí jednu horskou krajinu, každý vede vlastní cestovní kancelář a má vlastní rozpočet. Nepotřebuje žádné externí knihovny, CDN ani registraci.
+
+## Spuštění
+1. Rozbal ZIP.
+2. Nainstaluj Node.js 18+ (pokud ho již nemáš).
+3. V adresáři se souborem package.json spusť:
+   ```
+   npm start
+   ```
+   Alternativně přímo `node server.js` nebo ve Windows dvojklik na `START.bat`.
+4. V prohlížeči otevři http://localhost:3000.
+5. Zadej název kanceláře a vytvoř údolí. Kód místnosti pošli spoluhráčům.
+
+### Hra s přáteli
+- Na stejné Wi-Fi/LAN otevřou ostatní hráči `http://IP_ADRESA_HOSTITELE:3000` a použijí stejný kód místnosti. IP adresu Windows zjistíš příkazem `ipconfig`.
+- Pro vzdálené hraní přes internet je potřeba hostovat Node.js server na veřejně dostupném serveru (ideálně za HTTPS). Samotný HTML soubor nebo kód místnosti nestačí.
+- Port lze nastavit proměnnou `PORT`. Server poslouchá na všech síťových rozhraních. Případně je třeba povolit přístup pro Node.js ve firewallu.
+- Pro sólo hru jednoduše založ vlastní místnost.
+
+## Novinky v2.0
+- Mapa se zvětšila z 60 × 60 na 64 × 64 polí (+13,8 % plochy). Hlavní silnice je nyní na řádku 62 (souřadnice od 1); v jižní a východní části přibylo místo pro další areály. Původní příklady níže jsou upravené pro novou silnici.
+- Turisté jsou o něco kritičtější: pět hvězdiček je vyhrazeno hlavně pro opravdu kvalitní výlet, bez zbytečného čekání a dlouhých přesunů. Vysoké ceny mohou snížit hodnocení výrazněji než dříve. Poptávka stále reaguje na recenze i ceny.
+- V ceníku se ceny mění tlačítky **− a +** po 10 Kč (na hranicích zaokrouhlení na povolené minimum či maximum 0 a 1 500 Kč). Po kliknutí na Uložit ceny se nové hodnoty použijí pro nové rezervace.
+
+## Novinky v1.9
+- Hra se nově jmenuje **Pohoda Tycoon**.
+- V záložce Přehled se zobrazí celkové hodnocení kanceláře (průměr všech skutečných recenzí), počet hodnocení, počet zákazníků za celou hru, dnešní návštěvy, aktuální počet aktivních turistů a celkové i dnešní hrubé tržby včetně svozu a lanovky.
+- Graf návštěvnosti ukazuje až sedm posledních herních dní včetně probíhajícího dne (zvýrazněný zlatě). Zákazník se započítá při převzetí vybavení v půjčovně, i když je pronájem zdarma; rezervace bez příjezdu se nezapočítá.
+- Celkové statistiky zůstávají i po zbourání atrakce. Hodnocení jednotlivých tras nadále používá posledních 24 recenzí. Každý hráč má vlastní statistiky, které server průběžně synchronizuje. Stejně jako celý svět jsou uloženy jen během běhu místnosti.
+
+## Novinky v1.8
+- V režimu Prozkoumat klikni na vlastní půjčovnu nebo v Přehledu najdi její ceník a zvol **Upravit ceny**. Každá půjčovna má vlastní cenu za osobu od 0 do 1 500 Kč (celé Kč). U lodí lze zvlášť nastavit řeku a jezero. Cenu může změnit pouze majitel.
+- Výchozí ceny: řeka 180 Kč, jezero 135 Kč, kola 145 Kč, lyže 210 Kč. Příplatky za svoz (65 Kč) a lanovku (75 Kč) zůstávají pevné. Návštěvník rezervuje výlet za aktuální cenu a platí ji po příchodu do půjčovny, i když se ceník mezitím změní.
+- Cena ovlivňuje poptávku spolu s recenzemi, kvalitou, sezónními vlnami, reklamou a konkurencí. Při existenci více dostupných půjčoven pro tutéž trasu návštěvník preferuje levnější. Příliš drahý výlet může zhoršit recenzi. Snížení ceny samo o sobě nezaručuje plné parkoviště.
+- Po návratu k autu návštěvník hned odjíždí. Obličej spokojenosti se zobrazí pouze nad odjíždějícím autem, bez vyskakování, pulzování nebo umělého čekání.
+ 
+## Novinky v1.7
+- Mapa má 60 × 60 polí místo 52 × 52 (o 33 % větší plocha). Jižní rozšíření přidává suché pozemky kolem jezera a hlavní silnice.
+- Půjčovna lodí obsluhuje jak splouvání řeky, tak nový typ atrakce **Projížďka po jezeře**. V Doprava vyber nástup na vodě těsně u břehu a vzdálenější bod téhož jezera. Hra vytvoří okruh s návratem na stejné místo (pokud není samostatná zpáteční cesta, použije cestu zpět). Loď se vrátí do půjčovny, minibus ani svozová zastávka nejsou nutné. Cena pronájmu je 135 Kč.
+- Jezerní okruh potřebuje půjčovnu, parkoviště a příjezd po silnici. Po změně terénu se neplatný okruh zneaktivní; pokud oba původní body stále leží ve vhodné vodě, přepočítá se.
+- Přibyly obličeje podle spokojenosti (od v1.8 pouze nad odjíždějícím autem): zelený při 4–5 hvězdičkách, žlutý při 3, červený při 1–2. Ikona odráží skutečně odevzdanou recenzi.
+
+## Novinky v1.6
+- Každá vodácká trasa, cyklookruh a sjezdovka má vlastní hodnocení od 1 do 5 hvězdiček. Nová atrakce zatím nemá žádné recenze.
+- Návštěvník hodnotí právě jednou, až po dokončení výletu a návratu k autu. Zohledňuje délku a členitost trasy, čekání na svoz nebo lanovku, délku docházky a drobné osobní preference. Nedokončený výlet recenzi nedostane.
+- Hodnocení se průběžně počítá z posledních 24 recenzí a pro rozhodování turistů je zpočátku vyvážené výchozí neutrální reputací. Vedle průměru vidíš celkový počet hodnocení a komentáře.
+- Všechny atrakce stejného sportu mezi hráči soutěží o omezený přísun zájemců. Poptávka přichází ve vlnách, ne každý zájemce si objedná výlet. Zvyšují ji pozitivní recenze, kvalita trasy, kanceláře a penziony.
+- V přehledu a v detailu atrakce najdeš hvězdičky, recenze a aktuální zájem. Procento vyjadřuje předpokládaný podíl zájemců o daný sport, nikoli obsazenost nebo garantovaný počet návštěvníků. Ani otevřená atrakce nemusí být plná.
+
+## Novinky v1.5
+- Opravené dvojité přehrávání příjezdu minibusu při zastavení. Minibus zůstane stát na místě během nakládání i vykládání.
+- Po naložení se minibus s přívěsem plynule otočí a odjede. Otočení je stylizovaný manévr na místě.
+- V depu vodáci vystupují jeden po druhém, každou sekundu jeden. S každým vystupujícím ubude jedna loď z přívěsu; další výjezd je možný až po dokončení vykládky. Příjem za svoz se připisuje postupně při vystoupení.
+
+## Novinky v1.4
+- Mapa má 52 × 52 polí (o 17 % větší plocha oproti v1.3).
+- Cyklostezky jsou uzavřené okruhy. Dvěma kliknutími vybereš start a vzdálený bod, návrat se automaticky naplánuje jinou cestou. Okruh se nekříží sám se sebou ani nevede po stejné části dvakrát.
+- Cyklostezka má teplý povrch, krajnice, vodicí šipky a značku u startu. Cyklisté jezdí na 3D kolech a animovaně šlapou.
+- Pohyb turistů, silničních vozidel a kabin je interpolován mezi skutečnými stavy serveru. Obraz je záměrně zpožděný asi o 0,8 s, aby opakované či nepravidelné odpovědi serveru nezpůsobovaly poskoky.
+
+## Novinky v1.3
+- Mapa má 48 × 48 polí místo 42 × 42.
+- Silnice, řeka a pohyb vozidel používají hladké spojité křivky. Řeka má břehy a animovaný proud, silnice krajnice a pruhy.
+- Pěší stezky a příslušná půjčovna byly odstraněny.
+- Lyžařský areál musí mít lanovku; kabiny přepravují lyžaře z dolní stanice k začátku sjezdovky.
+
+## Jak začít
+- Máš 6 500 Kč herního kapitálu.
+- Na spodním okraji mapy už vede veřejná asfaltová silnice. V záložce **Doprava** zvol „Silnice / most“, klikni na hlavní silnici a potom na místo poblíž plánované půjčovny.
+- Postav parkoviště na políčku těsně vedle nové silnice. Každé má 4 místa; parkoviště musí být propojeno s hlavní silnicí.
+- Postav půjčovnu odpovídající druhu trasy nejvýše 3,2 polí od parkoviště. Půjčovna lodí musí být do 2 polí od vody.
+- Vytvoř trasu: klikni na její začátek a potom konec. Půjčovna musí být nejvýše 4,2 pole od začátku vodácké či cyklistické trasy, u sjezdovky naopak od jejího konce. Doporučená délka vodácké trasy a sjezdovky je 5–15 polí. U cyklostezky vyber druhý bod 4–23 polí od startu; celý okruh může mít nejvýše 55 úseků.
+- Vodáckou trasu plánuj **po proudu** mezi body na řece. Lyžařskou plánuj na sněhu shora dolů.
+- U sjezdovky postav půjčovnu a parkoviště u dolní stanice. V Doprava → Lanovka zvol nejprve dolní stanici na sněhu u konce sjezdovky, potom horní stanici u začátku. Stanice musí být nejvýše 2,3 pole od příslušného konce sjezdovky. Lanovka stojí 350 Kč + 55 Kč za pole.
+- Když je trasa aktivní, turista si rezervuje místo, přijede autem z jednoho konce hlavní silnice, zaparkuje, dojde k půjčovně, zaplatí a absolvuje trasu. Cyklisté objedou celý okruh, vrátí kolo v půjčovně a dojdou k autu. Lyžaři po návštěvě půjčovny čekají u dolní stanice, vyjedou lanovkou nahoru, sjedou sjezdovku a vrátí se k autu. Na jedné lanovce mohou současně jet až 4 lyžaři; každý zaplatí 75 Kč za vyvezení. Vodáci dojdou k zastávce, počkají na minibus, naloží loď na přívěs a nechají se odvézt do depa. Pak dojdou k vlastnímu autu a odjedou. Parkovací kapacita se uvolní až při odjezdu.
+- **Svoz je pro splouvání řeky povinný; jezerní projížďky ho nepotřebují.** V záložce Doprava postav „Minibus + přívěs“ (850 Kč) u silnice, do 5 polí od půjčovny a 4,2 pole od parkoviště. Potom postav „Svozovou zastávku“ (240 Kč) u silnice, do 2,5 pole od konce vodácké trasy. Obě stavby musí být propojené silnicí.
+- Jeden minibus odveze najednou nejvýše 4 osoby a 4 lodě. Když vodáci čekají, vyjede z depa a seskupí cestující na stejné zastávce. Po naložení se otočí a odveze je zpátky. V depu vystupují jednotlivě, každou sekundu jeden. Po posledním vystupujícím může vozidlo vyjet pro další čekající.
+- Svoz přináší 65 Kč za každého vodáka po vystoupení v depu; výjezd stojí 15 Kč. Počet jízd, čekající vodáky, naplnění přívěsu a příjmy vidíš v přehledu. Další depo znamená další minibus. Silnice mohou využívat všichni hráči, minibusy a zastávky patří jednotlivým hráčům.
+- Příjem se připíše při návštěvě půjčovny, nikoli náhodně v časovém intervalu. Každé 4 sekundy se zaplatí drobné provozní náklady. Kanceláře a penziony zvyšují frekvenci příjezdů.
+- V přehledu podnikání uvidíš důvod, proč konkrétní trasa nefunguje, a kapacitu parkování. Kliknutím na parkoviště zjistíš obsazenost a dostupnost po silnici.
+- God mode: voda nově vyplňuje prohlubně do výšky přelivu a pokračuje k dolní hraně mapy. Při drobné změně toku se vodácká trasa automaticky přichytí k blízkému novému korytu. Pokud je přesměrování příliš velké, je potřeba trasu přestavět.
+- Terén pod budovami a silnicí je chráněný. Silnice nad vodou se zobrazí jako most. Silnice lze společně využívat, parkoviště a příjmy patří jejich majiteli.
+- V přehledu hráčů se řadí kanceláře podle kapitálu.
+
+### Ověřený příklad vodáckého areálu
+Pro první vodáckou trasu lze použít tyto souřadnice (v detailu mapy se počítají od 1):
+1. Půjčovna lodí na 30 / 27.
+2. Silnice od 30 / 62 (hlavní silnice) do 30 / 24.
+3. Parkoviště na 29 / 24.
+4. Minibus + přívěs (depo) na 29 / 23.
+5. Silniční odbočka od 32 / 37 do 31 / 37.
+6. Svozová zastávka na 30 / 38.
+7. Vodácká trasa od 31 / 28 do 28 / 39.
+Příjezd prvního návštěvníka i svoz chvíli trvají, protože auta a minibus skutečně projíždějí silniční sítí. Příklad je ověřený na neupravené výchozí mapě.
+
+### Ověřený příklad lyžařského areálu
+1. Půjčovna lyží na 40 / 29.
+2. Silnice od 39 / 62 do 39 / 28.
+3. Parkoviště na 38 / 27.
+4. Sjezdovka od 43 / 22 do 41 / 30.
+5. Lanovka od 41 / 30 do 43 / 22 (opačný směr než sjezdovka).
+
+Bez lanovky nebo parkování s příjezdem není sjezdovka v provozu. Příklad je ověřený na neupravené výchozí mapě.
+
+### Ověřený příklad cyklistického areálu
+1. Půjčovna kol na 15 / 34.
+2. Silnice od 15 / 62 do 15 / 36.
+3. Parkoviště na 16 / 36.
+4. Cyklostezka: klikni na start 15 / 34, potom na bod 20 / 35. Návrat se automaticky uzavře.
+
+### Ověřený příklad jezerního areálu
+1. Půjčovna lodí na 36 / 53.
+2. Silnice od 37 / 62 do 37 / 52.
+3. Parkoviště na 36 / 55.
+4. V Doprava zvol „Projížďka po jezeře“, klikni na nástup 35 / 53 a potom na bod 28 / 49.
+
+Turisté se automaticky vrátí na původní břeh, vrátí loď a ohodnotí výlet u auta. Příklad nevyžaduje minibus.
+
+## Ovládání
+- Kliknutí / tap: výběr místa nebo stavba.
+- Tažení: posun kamery.
+- Pravé tlačítko + tažení nebo Shift + tažení: otáčení a náklon.
+- Kolečko: zoom. Na mobilu také gesto dvěma prsty.
+- Tlačítka kamery: otočení, zoom, návrat do výchozího pohledu.
+- Esc: zrušení výběru.
+
+## Technické poznámky
+- Hra používá vlastní WebGL renderer a procedurálně vytvořené modely.
+- Node.js ověřuje akce a spravuje oddělené herní místnosti. Klienti synchronizují stav přibližně po 0,28 s (opakované stavy se nepřekreslují). Server simuluje návštěvníky každých 0,5 s.
+- Krajina je výšková síť. Průtok používá priority-flood model pro naplnění prohlubní a navazující přeliv. Nejde o fyzikální simulaci průtoku, objemu, eroze ani časové dynamiky. Sněhová hranice je pevná.
+- Herní stav je uložen v paměti serveru; restart serveru jej smaže. Neaktivní místnosti se po 2 hodinách odstraní. Nejde o dlouhodobý persistentní server.
+- Hra je prototyp určený pro soukromé hraní, nikoliv veřejnou produkční službu.
+- Vyžaduje prohlížeč s povoleným WebGL.
+
+## Automatické testy
+```
+npm test
+```
+Testy pokrývají nepřerušené odvodnění po úpravách terénu, silnice a parkoviště, celý cyklus návštěvy včetně svozu, fronty, kapacitu minibusu a přívěsu, povinnou lanovku a celý lyžařský cyklus, oddělené platby, stavění uzavřených cyklookruhů, interpolaci snímků, nepřerušené zastavení a postupnou vykládku minibusu, ekonomiku, skutečné recenze dokončených výletů, jezerní okruh s návratem do půjčovny bez minibusu, validaci změn terénu, statické ikony spokojenosti při odjezdu, ceníky upravované tlačítky, kritičtější recenze, platby podle rezervace, vliv cen a hodnocení na příchody, kolísavou obsazenost a konkurenci mezi hráči, souhrnné a denní statistiky, synchronizaci místností, oddělení hráčů a 3D geometrii/kameru (bez živého prohlížeče).

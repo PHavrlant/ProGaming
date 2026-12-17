@@ -1,0 +1,562 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {N,createWorld,flow,canBuild,routePath,advance,routeStats,idx,snowy,dist,coords,roadPath,roadToParking,parkingUsed,PARK_CAPACITY,GATE_Z,tripOptions,touristSpeed,SHUTTLE_CAPACITY,SHUTTLE_FEE,SHUTTLE_COST,roadBetween,liftPath,liftRiders,LIFT_CAPACITY,LIFT_FEE,bikeLoopValid,routeUnits,reviewSummary,reviewCustomer,attractionDemand,demandWeight,REVIEW_LIMIT,lakeShore,lakeRouteValid,demandType,rentalPrice,priceAppeal,ROUTES,companyStats,createPlayerStats,STATS_DAYS,attractionQuality,publicRoad} from './public/world.js';
+import {act,server} from './server.js';
+const player=(id='p')=>({id,name:'Tester',cash:6500,lastIncome:0,total:0,visitors:0,color:'#f5ba66'});
+function boatSetup(connected=true,withShuttle=true){
+ const s=createWorld(),p=player();s.players.push(p);
+ const [a,b]=[idx(30,27),idx(27,38)];
+ act(s,p,{kind:'build',i:idx(29,26),type:'boat'});
+ // The same layout uses a short isolated access road until it is connected.
+ act(s,p,{kind:'road',i:connected?idx(29,GATE_Z):idx(31,50),end:idx(29,23)});
+ act(s,p,{kind:'build',i:idx(28,23),type:'parking'});
+ if(withShuttle){
+  act(s,p,{kind:'build',i:idx(28,22),type:'depot'});
+  act(s,p,{kind:'road',i:idx(31,36),end:idx(30,36)});
+  act(s,p,{kind:'build',i:idx(29,37),type:'pickup'});
+ }
+ act(s,p,{kind:'route',i:a,end:b,type:'boat'});
+ return {s,p,r:s.routes[0],parking:s.buildings.find(b=>b.type==='parking')};
+}
+test('priority flood keeps every spring connected to southern outlet, even after terrain edits',()=>{
+ const s=createWorld(),p=player();s.players.push(p);
+ const check=()=>{const f=flow(s);for(const path of f.rivers){
+  assert.ok(path.length>0);assert.equal(coords(path.at(-1))[1],N-1);
+  assert.equal(new Set(path).size,path.length);
+  assert.ok(path.slice(1).every((j,k)=>f.fill[j]<f.fill[path[k]]&&dist(j,path[k])<=Math.SQRT2));
+ }return f;};
+ const f=check();assert.ok(s.heights.some((h,i)=>snowy(s,i)));assert.ok(f.rivers[0].length>20);assert.ok(f.lakes.some(l=>l.cells.length>2));
+ const dam=f.rivers[0][17],before=s.heights[dam];for(let i=0;i<7;i++){act(s,p,{kind:'raise',i:dam,radius:2});check();}
+ assert.ok(s.heights[dam]>before);assert.notDeepEqual(check().rivers[0],f.rivers[0]);
+ const pit=check().rivers[0][10];for(let i=0;i<6;i++){act(s,p,{kind:'lower',i:pit,radius:1});check();}
+ act(s,p,{kind:'spring',i:idx(36,30)});assert.equal(check().rivers.length,2);
+});
+test('boat route must go downstream and rental must be near water',()=>{
+ const s=createWorld(),river=flow(s).rivers[0],a=river[9],b=river[20];
+ assert.ok(routePath(s,'boat',a,b));assert.equal(routePath(s,'boat',b,a),null);
+ assert.notEqual(canBuild(s,'boat',idx(10,10)),'');
+});
+test('disconnected road and parking block tourist traffic; connection makes route active',()=>{
+ const {s,p,r,parking}=boatSetup(false);
+ assert.equal(roadToParking(s,parking),null);assert.equal(routeStats(s,r).active,false);
+ for(let a=0;a<35;a++)advance(s);assert.equal(s.tourists.length,0);assert.equal(p.total,0);
+ act(s,p,{kind:'road',i:idx(31,GATE_Z),end:idx(31,50)});
+ assert.ok(roadToParking(s,parking));assert.equal(routeStats(s,r).active,true);
+ for(let a=0;a<20;a++)advance(s);assert.ok(s.tourists.some(t=>t.phase==='carIn'));
+});
+test('boat route requires a minibus and a reachable downstream pickup',()=>{
+ const {s,p,r}=boatSetup(true,false);
+ assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/minibus/);
+ act(s,p,{kind:'build',i:idx(28,22),type:'depot'});
+ assert.match(routeStats(s,r).reason,/zastávka/);
+ act(s,p,{kind:'road',i:idx(31,36),end:idx(30,36)});
+ act(s,p,{kind:'build',i:idx(29,37),type:'pickup'});
+ assert.equal(routeStats(s,r).active,true);
+ const option=tripOptions(s,r)[0],depot=s.buildings.find(b=>b.id===option.depot),pickup=s.buildings.find(b=>b.id===option.pickup);
+ assert.deepEqual(option.shuttleRoad,roadBetween(s,depot,pickup));assert.equal(s.shuttles.length,1);
+});
+test('individual visitor rents, waits, rides shuttle with boat, pays both fees once, and releases parking',()=>{
+ const {s,p,r,parking}=boatSetup(true);const q=player('q');s.players.push(q);
+ assert.ok(routeStats(s,r).active);assert.equal(tripOptions(s,r).length,1);
+ let phases=new Set(),busPhases=new Set(),paid=new Set(),shuttlePaid=new Set(),peak=0,busPeak=0,departure=false;
+ for(let a=0;a<500;a++){
+  const prior=new Map(s.tourists.map(t=>[t.id,t.phase]));advance(s);
+  for(const t of s.tourists){
+   phases.add(t.phase);
+   if(t.paid&&!paid.has(t.id)){assert.equal(prior.get(t.id),'walkToRental');paid.add(t.id);}
+   if(t.shuttlePaid&&!shuttlePaid.has(t.id)){assert.equal(prior.get(t.id),'shuttle');shuttlePaid.add(t.id);}
+   if(t.phase==='walkBack')assert.equal(t.shuttlePaid,true);
+   if(t.phase==='carOut')departure=true;
+  }
+  for(const bus of s.shuttles){
+   busPhases.add(bus.phase);busPeak=Math.max(busPeak,bus.passengers.length);
+   assert.ok(bus.passengers.length<=SHUTTLE_CAPACITY);
+   assert.equal(new Set(bus.passengers).size,bus.passengers.length);
+   for(const id of bus.passengers)assert.ok(s.tourists.some(t=>t.id===id&&t.phase==='shuttle'&&t.plan.depot===bus.depot));
+  }
+  const slots=s.tourists.filter(t=>t.parking===parking.id&&t.phase!=='carOut').map(t=>t.slot);
+  assert.equal(new Set(slots).size,slots.length);peak=Math.max(peak,parkingUsed(s,parking.id));
+  assert.ok(slots.length<=PARK_CAPACITY);
+ }
+ assert.ok(peak>0&&peak<=PARK_CAPACITY);assert.ok(departure);assert.ok(busPeak>=2);
+ assert.deepEqual([...phases].sort(),['activity','carIn','carOut','walkBack','walkToRental','walkToStart','walkToPickup','waiting','shuttle'].sort());
+ assert.deepEqual([...busPhases].sort(),['idle','outbound','loading','turning','returning','unloading'].sort());
+ assert.equal(p.total,paid.size*180+shuttlePaid.size*SHUTTLE_FEE);
+ assert.equal(p.shuttleRevenue,shuttlePaid.size*SHUTTLE_FEE);
+ assert.equal(p.shuttlePassengers,shuttlePaid.size);assert.ok(p.shuttleCost>=SHUTTLE_COST);
+ assert.equal(q.total,0);assert.equal(q.cash,6500);assert.ok(p.total>0);
+});
+// A popular, promoted attraction for throughput stress tests; normal
+// demand is checked separately without seeded reviews or marketing.
+function popularBoat(s,p,r){
+ p.cash+=10000;
+ for(const [type,x,z] of [['office',27,24],['office',26,24],['office',25,24],['lodge',26,25],['lodge',25,25]])act(s,p,{kind:'build',i:idx(x,z),type});
+ s.reviews[r.id]={count:24,recent:Array.from({length:24},()=>({stars:5,reason:'Skvělý výlet.',day:1,wait:0}))};
+}
+test('two parking lots produce enough demand to fill a minibus without overbooking',()=>{
+ const {s,p,r}=boatSetup(true);
+ act(s,p,{kind:'build',i:idx(29,24),type:'parking'});
+ assert.equal(tripOptions(s,r).length,2);popularBoat(s,p,r);
+ let peak=0,queue=0;
+ for(let k=0;k<2000;k++){
+  advance(s);const bus=s.shuttles[0];
+  peak=Math.max(peak,bus.passengers.length);queue=Math.max(queue,s.tourists.filter(t=>t.phase==='waiting').length);
+  assert.ok(bus.passengers.length<=SHUTTLE_CAPACITY);
+  for(const lot of s.buildings.filter(b=>b.type==='parking'))assert.ok(parkingUsed(s,lot.id)<=PARK_CAPACITY);
+ }
+ assert.equal(peak,SHUTTLE_CAPACITY);assert.ok(queue>0);assert.ok(p.shuttlePassengers>=12);
+});
+test('removing a stop during an occupied shuttle cleans up passengers without paying duplicate fees',()=>{
+ const {s,p,r,parking}=boatSetup(true);
+ let bus=s.shuttles[0];
+ for(let k=0;k<300&&!bus.passengers.length;k++)advance(s);
+ assert.ok(bus.passengers.length>0);const cash=p.shuttleRevenue||0;
+ act(s,p,{kind:'delete',i:idx(29,37)});
+ advance(s);
+ assert.equal(routeStats(s,r).active,false);assert.equal(s.shuttles[0].phase,'idle');
+ assert.equal(s.shuttles[0].passengers.length,0);assert.equal(parkingUsed(s,parking.id),0);assert.equal(p.shuttleRevenue||0,cash);
+});
+test('deleting access road cancels stranded visitors and releases reservations',()=>{
+ const {s,p,r,parking}=boatSetup(true);for(let n=0;n<40;n++)advance(s);
+ assert.ok(parkingUsed(s,parking.id)>0);
+ const road=s.roads[0];act(s,p,{kind:'delete',i:road.path.find(i=>!s.routes.some(r=>r.path.includes(i))&&!s.buildings.some(b=>b.i===i))});
+ advance(s);assert.equal(routeStats(s,r).active,false);assert.equal(parkingUsed(s,parking.id),0);assert.equal(s.tourists.length,0);
+});
+test('cycling routes work with connected road and parking; hiking is removed and other players cannot delete infrastructure',()=>{
+ const s=createWorld(),p=player(),q=player('q');s.players.push(p,q);
+ let a=idx(14,33),b=idx(19,34);
+ act(s,p,{kind:'build',i:a,type:'bike'});act(s,p,{kind:'road',i:idx(14,GATE_Z),end:idx(14,35)});
+ act(s,p,{kind:'build',i:idx(15,35),type:'parking'});act(s,p,{kind:'route',i:a,end:b,type:'bike'});
+ const r=s.routes[0];assert.ok(routeStats(s,r).active);
+ assert.ok(bikeLoopValid(r.path));assert.equal(r.path[0],r.path.at(-1));assert.ok(r.path.includes(b));assert.equal(new Set(r.path.slice(0,-1)).size,r.path.length-1);
+ assert.equal(routeUnits('bike',r.path),r.path.length-1);assert.equal(routePath(s,'bike',a,idx(15,33)),null);
+ const paid=new Set(),departed=new Set();let sawActivity=false;
+ for(let k=0;k<350;k++){const before=new Map(s.tourists.map(t=>[t.id,t.phase]));advance(s);for(const t of s.tourists){if(t.paid)paid.add(t.id);if(t.phase==='activity'){sawActivity=true;assert.equal(t.path[0],t.path.at(-1));}if(before.get(t.id)==='activity'&&t.phase==='walkBack'){assert.equal(t.path[0],r.path[0]);departed.add(t.id);}}}
+ assert.ok(sawActivity&&departed.size>0);assert.ok(reviewSummary(s,r).count>0);assert.equal(p.total,paid.size*145);assert.equal(q.cash,6500);
+ assert.throws(()=>act(s,q,{kind:'delete',i:a}),/nemáš/);assert.equal(routePath(s,'hike',a,b),null);assert.match(canBuild(s,'hike',a),/Neznámá/);
+});
+function skiSetup(withLift=true){
+ const s=createWorld(),p=player();s.players.push(p);
+ const top=idx(42,21),bottom=idx(40,29),rental=idx(39,28),parking=idx(37,26);
+ act(s,p,{kind:'build',i:rental,type:'ski'});
+ act(s,p,{kind:'road',i:idx(38,GATE_Z),end:idx(38,27)});
+ act(s,p,{kind:'build',i:parking,type:'parking'});
+ act(s,p,{kind:'route',i:top,end:bottom,type:'ski'});
+ if(withLift)act(s,p,{kind:'lift',i:bottom,end:top});
+ return {s,p,r:s.routes[0],top,bottom,rental,parking};
+}
+test('ski piste needs ski rental and parking downhill, plus a lift to the upper station',()=>{
+ const {s,p,r,top,bottom,rental}=skiSetup(false);
+ assert.equal(N,64);assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/lanovka/);
+ assert.equal(roadPath(s,idx(11,GATE_Z),rental),null);
+ assert.ok(liftPath(s,bottom,top));assert.equal(liftPath(s,top,bottom),null);
+ act(s,p,{kind:'lift',i:bottom,end:top});assert.ok(routeStats(s,r).active);
+ assert.equal(tripOptions(s,r)[0].lift,s.lifts[0].id);
+});
+test('real skiers rent below, ride a capacity-limited cable car uphill, ski down and return to parking',()=>{
+ const {s,p,r}=skiSetup(true);const phases=new Set(),paid=new Set();let rides=0,peak=0,departures=0;
+ for(let n=0;n<600;n++){
+  const prior=new Map(s.tourists.map(t=>[t.id,t.phase]));advance(s);
+  for(const t of s.tourists){
+   phases.add(t.phase);
+   if(t.paid&& !paid.has(t.id))paid.add(t.id);
+   if(t.phase==='activity')assert.ok(t.liftPaid);
+   if(t.phase==='liftRide'&&prior.get(t.id)!=='liftRide')rides++;
+   if(t.phase==='carOut'&&prior.get(t.id)!=='carOut')departures++;
+  }
+  peak=Math.max(peak,liftRiders(s,s.lifts[0].id));assert.ok(liftRiders(s,s.lifts[0].id)<=LIFT_CAPACITY);
+ }
+ assert.ok(peak>0&&rides>4&&departures>4);
+ for(const phase of ['carIn','walkToRental','walkToLift','liftWaiting','liftRide','walkToStart','activity','walkBack','carOut'])assert.ok(phases.has(phase),phase);
+ assert.ok(reviewSummary(s,r).count>0);assert.equal(p.liftPassengers,rides);assert.equal(p.liftRevenue,rides*LIFT_FEE);assert.equal(p.total,paid.size*210+rides*LIFT_FEE);
+ act(s,p,{kind:'delete',i:s.lifts[0].bottom});advance(s);assert.equal(routeStats(s,r).active,false);assert.equal(s.tourists.length,0);
+});
+test('real HTTP room API syncs two players and protects state',async()=>{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+ const base='http://127.0.0.1:'+server.address().port;
+ const call=async(url,data)=>{const r=await fetch(base+url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});return {status:r.status,...await r.json()}};
+ const p=await call('/api/create',{name:'Alpha'});assert.equal(p.status,200);
+ const q=await call('/api/join',{name:'Beta',code:p.code});assert.equal(q.state.players.length,2);
+ for(const player of q.state.players){assert.equal(player.stats.visits,0);assert.equal(player.stats.reviews,0);assert.equal(player.stats.days[0].day,q.state.day);}
+ const built=await call('/api/action',{code:p.code,you:p.you,token:p.token,kind:'build',type:'bike',i:idx(14,33)});assert.equal(built.status,200);
+ const sync=await call('/api/state?'+new URLSearchParams({code:q.code,you:q.you,token:q.token}));assert.equal(sync.state.buildings.length,1);assert.equal(sync.state.buildings[0].owner,p.you);
+ const request={kind:'price',i:idx(14,33),buildingId:built.state.buildings[0].id,prices:{bike:99}};
+ const wrongOwner=await call('/api/action',{code:q.code,you:q.you,token:q.token,...request});assert.equal(wrongOwner.status,400);
+ const priced=await call('/api/action',{code:p.code,you:p.you,token:p.token,...request});assert.equal(priced.status,200);
+ const priceSync=await call('/api/state?'+new URLSearchParams({code:q.code,you:q.you,token:q.token}));assert.equal(priceSync.state.buildings[0].prices.bike,99);
+ const unauthorized=await call('/api/action',{code:p.code,you:p.you,token:q.token,i:idx(14,33),kind:'delete'});assert.equal(unauthorized.status,404);
+ const rd=await call('/api/action',{code:p.code,you:p.you,token:p.token,kind:'road',i:idx(14,GATE_Z),end:idx(14,35)});assert.equal(rd.status,200);
+ const dep=await call('/api/action',{code:p.code,you:p.you,token:p.token,kind:'build',type:'depot',i:idx(15,35)});assert.equal(dep.status,200);
+ const busSync=await call('/api/state?'+new URLSearchParams({code:q.code,you:q.you,token:q.token}));assert.equal(busSync.state.shuttles.length,1);assert.equal(busSync.state.shuttles[0].owner,p.you);
+ const html=await fetch(base);assert.ok((await html.text()).includes('POHODA TYCOON'));const js=await fetch(base+'/game.js');assert.equal(js.status,200);
+ }finally{await new Promise(resolve=>server.close(resolve))}
+});
+test('3D mesh, camera projection and drawing produce finite vertices',async()=>{
+ const {Renderer,smoothPathPose,liftProfile}=await import('./public/render.js');
+ globalThis.window={devicePixelRatio:1,addEventListener(){}};
+ globalThis.innerWidth=1400;globalThis.requestAnimationFrame=()=>{};
+ let buffers=[];
+ const gl=new Proxy({
+  getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:()=>0,getAttribLocation:()=>1,createBuffer:()=>({}),bufferData:(target,v)=>buffers.push(v)
+ },{get(t,k){return t[k]??(()=>{})}});
+ const r=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1400,height:800}),clientWidth:1400,clientHeight:800});
+ const {s}=boatSetup(true);for(let k=0;k<400&&!s.shuttles[0].passengers.length;k++)advance(s);assert.ok(s.shuttles[0].passengers.length);r.setState(s);
+ assert.ok(r.len>10000);assert.ok(buffers[0].every(Number.isFinite));
+ const h=s.heights[idx(12,31)],world=[12-(N-1)/2,h,31-(N-1)/2];
+ const cam=r.camera(),d=world.map((v,i)=>v-cam.target[i]);
+ const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),x=(dot(d,cam.right)/cam.sx+1)*700,y=(1-dot(d,cam.up)/cam.sy)*400;
+ assert.equal(r.pick(x,y),idx(12,31));r.hover=idx(12,31);r.draw(1000);assert.ok(buffers.at(-1).every(Number.isFinite));
+ for(let k=0;k<200&&s.shuttles[0].phase!=='turning';k++)advance(s);
+ assert.equal(s.shuttles[0].phase,'turning');advance(s);
+ r.motion.reset();r.setState(s);r.draw(1000);assert.ok(buffers.at(-1).every(Number.isFinite));
+ for(let k=0;k<200&&s.shuttles[0].phase!=='unloading';k++)advance(s);
+ assert.equal(s.shuttles[0].phase,'unloading');advance(s);
+ assert.ok(s.tourists.some(t=>t.phase==='walkBack'&&t.shuttleExit));
+ r.motion.reset();r.setState(s);r.draw(1000);assert.ok(buffers.at(-1).every(Number.isFinite));
+ const ski=skiSetup(true).s;for(let n=0;n<400&&!ski.tourists.some(t=>t.phase==='liftRide');n++)advance(ski);
+ assert.ok(ski.tourists.some(t=>t.phase==='liftRide'));r.state=null;r.setState(ski);r.draw(1000);
+ assert.ok(buffers.at(-1).every(Number.isFinite));assert.ok(liftProfile(ski,ski.lifts[0]).supports.length>=3);
+ const bike=createWorld(),bp=player();bike.players.push(bp);
+ act(bike,bp,{kind:'build',i:idx(14,33),type:'bike'});
+ act(bike,bp,{kind:'road',i:idx(14,GATE_Z),end:idx(14,35)});
+ act(bike,bp,{kind:'build',i:idx(15,35),type:'parking'});
+ act(bike,bp,{kind:'route',i:idx(14,33),end:idx(19,34),type:'bike'});
+ for(let k=0;k<200&&!bike.tourists.some(t=>t.phase==='activity');k++)advance(bike);
+ assert.ok(bike.tourists.some(t=>t.phase==='activity'));r.state=null;r.setState(bike);r.draw(1000);
+ assert.ok(buffers.at(-1).every(Number.isFinite));
+ const corner=[idx(16,16),idx(17,16),idx(17,17)];const left=smoothPathPose(corner,.999),right=smoothPathPose(corner,1.001);assert.ok(Math.hypot(left.x-right.x,left.z-right.z)<.01);assert.ok(Math.hypot(left.dx-right.dx,left.dz-right.dz)<.02);
+
+});
+
+test('closed cycle spline has no tangent seam',async()=>{
+ const {smoothPathPose}=await import('./public/render.js');
+ const s=createWorld(),p=routePath(s,'bike',idx(14,33),idx(19,34));assert.ok(p);
+ const a=smoothPathPose(p,0),b=smoothPathPose(p,p.length-1);
+ assert.ok(Math.hypot(a.x-b.x,a.z-b.z)<1e-8);assert.ok(Math.hypot(a.dx-b.dx,a.dz-b.dz)<1e-8);
+});
+test('motion interpolates server snapshots continuously without resetting on duplicate polls',async()=>{
+ const {MotionTimeline,interpolateMotion}=await import('./public/motion.js');
+ const path=[idx(14,34),idx(15,34),idx(16,34),idx(17,34),idx(18,34),idx(19,34),idx(20,34),idx(21,34)];
+ const state=(tick,progress,phase='carIn',p=path)=>({tick,tourists:[{id:1,type:'bike',phase,path:p,progress}],shuttles:[{depot:2,phase:'outbound',path:p,progress}]});
+ const a=state(0,0),b=state(1,1.65);const m=interpolateMotion(a,b,.5);assert.equal(m.tourists[0].progress,.825);assert.equal(m.shuttles[0].progress,.825);
+ const tl=new MotionTimeline();let x=0,steps=0;
+ for(let time=0;time<=5000;time+=20){
+  if(time%500===0)tl.push(state(time/500,time/500*.6),time);
+  if(time%280===0)tl.push(state(Math.floor(time/500),Math.floor(time/500)*.6),time);
+  const pos=tl.sample(time).tourists[0].progress;assert.ok(pos>=x-1e-9);assert.ok(pos-x<.12);if(pos>x)steps++;x=pos;
+ }
+ assert.ok(steps>150);assert.ok(x>4);
+ const change=interpolateMotion(state(4,6.6),state(5,0,'walkToRental',[path.at(-1),idx(21,35)]),.5).tourists[0];
+ assert.equal(change.phase,'carIn');assert.ok(change.progress>6.6&&change.progress<7);
+});
+
+test('shuttle arrival and unloading never replay the inbound path in interpolation',async()=>{
+ const {interpolateMotion}=await import('./public/motion.js');
+ const path=Array.from({length:12},(_,k)=>idx(10+k,25)),end=path.length-1,rev=[...path].reverse();
+ const bus=(phase,progress,p=path,extra={})=>({depot:1,phase,path:p,progress,passengers:[1,2],...extra});
+ const state=(tick,b)=>({tick,shuttles:[b],tourists:[]});
+ for(const [moving,parked] of [['outbound','loading'],['returning','unloading']]){
+  const a=state(10,bus(moving,end-1.25)),b=state(11,bus(parked,end)),c=state(12,bus(parked,end));
+  let prev=end-1.25;
+  for(let k=0;k<=100;k++){
+   const v=interpolateMotion(a,b,k/100).shuttles[0];
+   assert.ok(v.progress>=prev-1e-8,'must not jump backwards');assert.ok(v.progress>=end-1.25&&v.progress<=end);prev=v.progress;
+  }
+  for(let k=0;k<=100;k++)assert.equal(interpolateMotion(b,c,k/100).shuttles[0].progress,end);
+ }
+ const t=state(11,bus('turning',end,path,{turnPath:rev,turnProgress:.5})),next=state(12,bus('returning',0,rev));
+ const v=interpolateMotion(t,next,.5).shuttles[0];assert.equal(v.progress,end);assert.equal(v.turnProgress,.75);
+ assert.equal(interpolateMotion(t,next,1).shuttles[0].path[0],path.at(-1));
+});
+test('shuttle unloads full trailer one person and boat every two ticks, then leaves',()=>{
+ const {s,p,r}=boatSetup(true);act(s,p,{kind:'build',i:idx(29,24),type:'parking'});popularBoat(s,p,r);
+ let bus=s.shuttles[0];for(let k=0;k<2500&&!(bus.phase==='unloading'&&bus.passengers.length===4);k++)advance(s);
+ assert.equal(bus.phase,'unloading');assert.equal(bus.passengers.length,4);
+ const parkedPath=[...bus.path],progress=bus.progress,trip=bus.trips,revenue=p.shuttleRevenue||0,times=[];
+ let last=bus.passengers.slice();
+ for(let k=0;k<20&&bus.phase==='unloading';k++){
+  advance(s);assert.deepEqual(bus.path,parkedPath);assert.equal(bus.progress,progress);
+  const leaving=last.filter(id=>!bus.passengers.includes(id));assert.ok(leaving.length<=1);
+  if(leaving.length){times.push(s.tick);const t=s.tourists.find(t=>t.id===leaving[0]);assert.equal(t.phase,'walkBack');assert.ok(t.shuttlePaid);assert.ok(t.shuttleExit.every(Number.isFinite));}
+  last=bus.passengers.slice();
+  if(bus.passengers.length)assert.equal(bus.phase,'unloading');
+ }
+ assert.equal(times.length,4);assert.deepEqual(times.slice(1).map((v,k)=>v-times[k]),[2,2,2]);
+ assert.equal(bus.phase,'idle');assert.equal(bus.trips,trip+1);assert.equal(p.shuttleRevenue-revenue,4*SHUTTLE_FEE);
+ assert.equal(bus.path.at(-1),s.buildings.find(d=>d.id===bus.depot).i);
+});
+
+test('actual visitors review only a completed visit and parking is not always full',()=>{
+ const {s,p,r,parking}=boatSetup(true);
+ const reviewed=new Set(),counts=new Set(),shares=new Set();let freeTicks=0,fullTicks=0,emptyTicks=0;
+ assert.equal(reviewSummary(s,r).average,null);
+ for(let k=0;k<1200;k++){
+  const prev=new Map(s.tourists.map(t=>[t.id,t.phase]));advance(s);
+  for(const t of s.tourists){
+   if(t.reviewed&&!reviewed.has(t.id)){
+    assert.equal(prev.get(t.id),'walkBack');assert.equal(t.phase,'carOut');assert.equal(t.progress,0);assert.ok(t.reviewStars>=1&&t.reviewStars<=5);
+    assert.ok(t.finishedActivity&&t.paid&&t.shuttlePaid);reviewed.add(t.id);
+   }
+  }
+  const st=routeStats(s,r);shares.add(Math.round(st.demand.share*100));counts.add(st.reviews.count);
+  assert.equal(st.reviews.count,reviewed.size);
+  assert.ok(st.reviews.recent.length<=REVIEW_LIMIT);
+  assert.ok(st.reviews.recent.every(q=>q.stars>=1&&q.stars<=5&&q.reason&&Number.isFinite(q.wait)));
+  const occ=parkingUsed(s,parking.id);
+  if(occ<PARK_CAPACITY)freeTicks++;else fullTicks++;
+  if(occ===0)emptyTicks++;
+ }
+ assert.ok(reviewed.size>10&&freeTicks>300&&fullTicks>0&&emptyTicks>0);assert.ok(shares.size>10);
+ assert.ok(reviewSummary(s,r).count>REVIEW_LIMIT);
+});
+test('long waits reduce reviews, repeat and unfinished visits cannot rate, high ratings attract more visits',()=>{
+ const {s,r}=boatSetup(true);
+ const base={id:1234,paid:true,finishedActivity:true,shuttlePaid:true,plan:tripOptions(s,r)[0],waitTicks:0};
+ assert.equal(reviewCustomer(s,r,{...base,finishedActivity:false}),null);
+ const happy={...base},unhappy={...base,waitTicks:120};
+ const good=reviewCustomer(s,r,happy),bad=reviewCustomer(s,r,unhappy);
+ assert.ok(good.stars>bad.stars);assert.match(bad.reason,/čekání/);assert.equal(reviewCustomer(s,r,happy),null);
+ assert.equal(reviewSummary(s,r).count,2);
+ const initial=s.tick,opinion=stars=>({count:24,recent:Array.from({length:24},()=>({stars}))});
+ s.reviews[r.id]=opinion(1);const low=attractionDemand(s,r).share;
+ s.reviews[r.id]=opinion(5);const high=attractionDemand(s,r).share;assert.ok(high>low*3);
+ assert.equal(s.tick,initial);
+ function arrivals(stars){
+  const {s,r}=boatSetup(true);const ids=new Set();
+  for(let k=0;k<1500;k++){s.reviews[r.id]=opinion(stars);advance(s);for(const t of s.tourists)ids.add(t.id);}
+  return ids.size;
+ }
+ assert.ok(arrivals(5)>arrivals(1)*2);
+});
+
+test('multiplayer attractions compete for the same finite sport demand and reviews stay private to their own route',()=>{
+ const s=createWorld(),p=player('p'),q=player('q');s.players.push(p,q);
+ for(const [owner,x,z] of [[p,14,33],[q,44,38]]){
+  act(s,owner,{kind:'build',i:idx(x,z),type:'bike'});
+  act(s,owner,{kind:'road',i:idx(x,GATE_Z),end:idx(x,z+2)});
+  act(s,owner,{kind:'build',i:idx(x+1,z+2),type:'parking'});
+  act(s,owner,{kind:'route',i:idx(x,z),end:idx(x+5,z+1),type:'bike'});
+ }
+ const [a,b]=s.routes;
+ assert.ok(routeStats(s,a).active&&routeStats(s,b).active);
+ const book=stars=>({count:24,recent:Array.from({length:24},()=>({stars}))});
+ s.reviews[a.id]=book(5);s.reviews[b.id]=book(1);
+ const x=attractionDemand(s,a),y=attractionDemand(s,b);
+ assert.ok(x.share>y.share*4&&x.share+y.share<1);
+ const ids=[new Set(),new Set()];
+ for(let k=0;k<1200;k++){
+  s.reviews[a.id]=book(5);s.reviews[b.id]=book(1);const before=new Set(s.tourists.map(t=>t.id));advance(s);
+  const added=s.tourists.filter(t=>!before.has(t.id));assert.ok(added.length<=1);
+  for(const t of added)ids[t.route===a.id?0:1].add(t.id);
+ }
+ assert.ok(ids[0].size>ids[1].size*2);
+ assert.throws(()=>act(s,q,{kind:'delete',i:a.path[1]}),/nemáš/);
+ // Deleting one's own attraction also removes its associated reputation.
+ act(s,p,{kind:'delete',i:a.path[1]});assert.equal(s.reviews[a.id],undefined);assert.ok(s.reviews[b.id]);
+});
+
+function lakeSetup(){
+ const s=createWorld(),p=player();s.players.push(p);
+ act(s,p,{kind:'build',i:idx(35,52),type:'boat'});
+ act(s,p,{kind:'road',i:idx(36,GATE_Z),end:idx(36,51)});
+ act(s,p,{kind:'build',i:idx(35,54),type:'parking'});
+ act(s,p,{kind:'route',type:'lake',i:idx(34,52),end:idx(27,48)});
+ return {s,p,r:s.routes[0]};
+}
+test('lake boat rental completes a closed cruise, returns the boat, reviews and pays without a shuttle',()=>{
+ const {s,p,r}=lakeSetup(),lake=flow(s).lakes.find(l=>l.cells.includes(r.path[0]));
+ assert.ok(lake.cells.length>25);assert.ok(lakeShore(s,r.path[0]));assert.ok(lakeRouteValid(s,r.path));
+ assert.ok(r.path.every(i=>lake.cells.includes(i)));assert.equal(r.path.at(-1),r.path[0]);
+ assert.ok(routeStats(s,r).active);assert.equal(demandType('lake'),'boat');
+ assert.equal(routePath(s,'lake',idx(34,52),idx(30,27)),null);
+ const plan=tripOptions(s,r)[0];assert.ok(plan.toReturn);assert.equal(plan.toReturn.at(-1),s.buildings.find(b=>b.type==='boat').i);assert.equal(plan.depot,undefined);
+ const phases=new Set(),reviewed=new Set(),paid=new Set();let reviewTick=null;
+ for(let k=0;k<700;k++){
+  const before=new Map(s.tourists.map(t=>[t.id,t.phase]));advance(s);
+  for(const t of s.tourists){
+   phases.add(t.phase);if(t.paid)paid.add(t.id);
+   assert.ok(!t.shuttlePaid);if(t.phase==='activity')assert.ok(lakeRouteValid(s,t.path));
+   if(t.reviewed&&!reviewed.has(t.id)){assert.equal(before.get(t.id),'walkBack');reviewed.add(t.id);assert.equal(t.phase,'carOut');assert.equal(t.progress,0);reviewTick=s.tick;}
+  }
+ }
+ for(const phase of ['carIn','walkToRental','walkToStart','activity','lakeReturn','walkBack','carOut'])assert.ok(phases.has(phase),phase);
+ assert.ok(reviewed.size>5&&reviewTick!==null);assert.equal(reviewSummary(s,r).count,reviewed.size);assert.equal(s.shuttles.length,0);assert.equal(p.shuttleRevenue||0,0);assert.equal(p.total,paid.size*135);
+ const floodedStart=r.path[0];for(let k=0;k<8;k++)act(s,p,{kind:'raise',i:floodedStart,radius:1});
+ assert.equal(lakeRouteValid(s,r.path),false);assert.equal(routeStats(s,r).active,false);assert.equal(flow(s).wet.has(floodedStart),false);
+});
+test('review icons have distinct happy, neutral and unhappy moods and render finite billboard geometry',async()=>{
+ const {Renderer,reviewReaction}=await import('./public/render.js');
+ assert.equal(reviewReaction(1).mood,-1);assert.equal(reviewReaction(3).mood,0);assert.equal(reviewReaction(5).mood,1);
+ const {s}=lakeSetup();
+ for(let k=0;k<500&&!s.tourists.some(t=>t.phase==='carOut'&&t.reviewed);k++)advance(s);
+ const visitor=s.tourists.find(t=>t.phase==='carOut'&&t.reviewed);assert.ok(visitor);
+ globalThis.window={devicePixelRatio:1,addEventListener(){}};globalThis.innerWidth=1400;globalThis.requestAnimationFrame=()=>{};
+ let buffers=[];
+ const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:()=>0,getAttribLocation:()=>1,createBuffer:()=>({}),bufferData:(target,v)=>buffers.push(v)},{get(t,k){return t[k]??(()=>{})}});
+ const render=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1400,height:800}),clientWidth:1400,clientHeight:800});
+ render.setState(s);render.draw(performance.now()+16);assert.ok(buffers.at(-1).length>0&&buffers.at(-1).every(Number.isFinite));
+ // The review does not delay a departing vehicle or keep its parking reserved.
+ assert.equal(visitor.progress,0);assert.equal(visitor.reviewUntil,undefined);
+ assert.equal(parkingUsed(s,visitor.parking),s.tourists.filter(t=>t.parking===visitor.parking&&t.phase!=='carOut').length);
+ assert.ok(visitor.path.length>3);advance(s);assert.equal(visitor.phase,'carOut');assert.ok(visitor.progress>0);
+});
+
+test('rental prices belong to each building, validate ownership and separate lake and river',()=>{
+ const {s,p,r}=boatSetup(true),b=s.buildings.find(b=>b.type==='boat'),q=player('q');
+ s.players.push(q);
+ const req={kind:'price',i:b.i,buildingId:b.id,prices:{boat:90,lake:150}};
+ assert.equal(rentalPrice(s,'boat',b.id),180);assert.equal(rentalPrice(s,'lake',b.id),135);
+ assert.throws(()=>act(s,q,req),/majitel/);
+ for(const prices of [{boat:-1},{boat:1501},{boat:50.5},{boat:'90'},{boat:90,bike:1},{boat:90,lake:-1},{}])assert.throws(()=>act(s,p,{...req,prices}));
+ assert.throws(()=>act(s,p,{...req,buildingId:-1}));
+ assert.equal(rentalPrice(s,'boat',b.id),180);act(s,p,req);
+ assert.equal(rentalPrice(s,'boat',b.id),90);assert.equal(rentalPrice(s,'lake',b.id),150);
+ assert.deepEqual(routeStats(s,r).price,{min:90,max:90});
+ act(s,p,{...req,prices:{lake:0}});
+ assert.equal(rentalPrice(s,'boat',b.id),90);assert.equal(rentalPrice(s,'lake',b.id),0);
+});
+test('price changes immediately affect demand and expensive attractions see fewer bookings',()=>{
+ const {s,p,r}=lakeSetup(),b=s.buildings.find(b=>b.type==='boat');
+ const set=price=>act(s,p,{kind:'price',i:b.i,buildingId:b.id,prices:{lake:price}});
+ const standard=attractionDemand(s,r).share;set(50);const cheap=attractionDemand(s,r).share;
+ set(1200);const expensive=attractionDemand(s,r).share;
+ assert.ok(cheap>standard&&standard>expensive);
+ for(const type of Object.keys(ROUTES)){assert.equal(priceAppeal(type,ROUTES[type].price),1);assert.ok(priceAppeal(type,0)>1);assert.ok(priceAppeal(type,1500)<1);}
+ const visits=price=>{
+  const {s,p,r}=lakeSetup(),b=s.buildings.find(b=>b.type==='boat');
+  act(s,p,{kind:'price',i:b.i,buildingId:b.id,prices:{lake:price}});
+  const arrivals=new Set();for(let n=0;n<1500;n++){advance(s);for(const t of s.tourists)arrivals.add(t.id);}
+  return arrivals.size;
+ };
+ const low=visits(50),high=visits(1200);assert.ok(low>high*2&&low>10,low+' vs '+high);
+ const base={id:123,finishedActivity:true,paid:true,waitTicks:0,plan:tripOptions(s,r)[0],rentalFee:135};
+ const fair=reviewCustomer(s,r,{...base}),overpriced=reviewCustomer(s,r,{...base,rentalFee:1200});
+ assert.ok(overpriced.stars<fair.stars);assert.match(overpriced.reason,/Cena/);
+});
+test('price is locked when booking; zero-price rentals and actual payment totals are respected',()=>{
+ const {s,p,r}=lakeSetup(),b=s.buildings.find(b=>b.type==='boat');
+ const set=price=>act(s,p,{kind:'price',i:b.i,buildingId:b.id,prices:{lake:price}});
+ for(let n=0;n<300&&!s.tourists.length;n++)advance(s);
+ const first=s.tourists[0];assert.ok(first&&!first.paid);assert.equal(first.rentalFee,135);
+ set(0);const paid=new Map();
+ for(let n=0;n<900;n++){
+  if(n===400)set(65);
+  advance(s);for(const t of s.tourists)if(t.paid){assert.ok([0,65,135].includes(t.rentalFee));paid.set(t.id,t.rentalFee);}
+ }
+ assert.equal(paid.get(first.id),135);
+ assert.ok([...paid.values()].includes(0));assert.ok([...paid.values()].includes(65));
+ assert.equal(p.total,[...paid.values()].reduce((a,b)=>a+b,0));
+});
+
+test('lifetime and daily company statistics match unique rental customers, exact reviews and gross receipts including the shuttle',()=>{
+ const {s,p,r}=boatSetup(true);
+ const q=player('q');s.players.push(q);popularBoat(s,p,r);
+ // Only observed reviews must enter lifetime stats, not seeded reputation.
+ const paid=new Set(),reviewed=new Map(),history=new Map();
+ let previousTotal=p.total;
+ for(let n=0;n<1280;n++){
+  advance(s);
+  const daily=history.get(s.day)??{visits:0,reviews:0,stars:0,revenue:0};history.set(s.day,daily);
+  daily.revenue+=p.total-previousTotal;previousTotal=p.total;
+  for(const t of s.tourists){
+   if(t.paid&&!paid.has(t.id)){paid.add(t.id);daily.visits++;}
+   if(t.reviewed&&!reviewed.has(t.id)){reviewed.set(t.id,t.reviewStars);daily.reviews++;daily.stars+=t.reviewStars;}
+  }
+  const stat=companyStats(p,s.day);
+  assert.equal(stat.visits,paid.size);assert.equal(stat.reviews,reviewed.size);
+  assert.equal(stat.total,p.total);assert.equal(stat.active,p.visitors);
+  assert.deepEqual(stat.today,{day:s.day,...daily});
+  assert.equal(stat.average,reviewed.size?[...reviewed.values()].reduce((a,b)=>a+b,0)/reviewed.size:null);
+  assert.ok(stat.days.length<=STATS_DAYS);
+ }
+ const stat=companyStats(p,s.day);
+ assert.ok(stat.reviews>REVIEW_LIMIT&&stat.visits>=stat.reviews);
+ assert.equal(stat.days.length,7);
+ for(const d of stat.days)assert.deepEqual(d,{day:d.day,...history.get(d.day)});
+ assert.equal(companyStats(q,s.day).visits,0);assert.equal(companyStats(q,s.day).average,null);
+ const saved=structuredClone(p.stats);act(s,p,{kind:'delete',i:r.path[1]});
+ assert.deepEqual(p.stats,saved);assert.equal(companyStats(p,s.day).average,stat.average);
+ assert.equal(s.reviews[r.id],undefined);
+});
+
+test('reservations are not visits, free rentals count, and quiet days remain in history',()=>{
+ const {s,p,r}=lakeSetup(),b=s.buildings.find(b=>b.type==='boat');
+ act(s,p,{kind:'price',i:b.i,buildingId:b.id,prices:{lake:0}});
+ for(let n=0;n<300&&!s.tourists.length;n++)advance(s);
+ assert.ok(s.tourists.length>0);assert.equal(companyStats(p,s.day).visits,0);
+ for(let n=0;n<500&&companyStats(p,s.day).visits===0;n++)advance(s);
+ assert.ok(companyStats(p,s.day).visits>0);assert.equal(p.total,0);
+ act(s,p,{kind:'delete',i:r.path[1]});
+ const before=companyStats(p,s.day).visits;
+ for(let n=0;n<64*8;n++)advance(s);
+ const stat=companyStats(p,s.day);assert.equal(stat.visits,before);
+ assert.equal(stat.days.length,7);
+ assert.deepEqual(stat.days.map(d=>d.day),Array.from({length:7},(_,i)=>s.day-6+i));
+ assert.ok(stat.days.every(d=>d.visits===0&&d.revenue===0&&d.reviews===0));
+});
+
+test('a late joining player has a fresh timeline and overview renders empty and populated statistics',async()=>{
+ const {statisticsHtml}=await import('./public/statistics.js');
+ const fresh={...player('fresh'),stats:createPlayerStats(20)};
+ assert.deepEqual(companyStats(fresh,20).days.map(d=>d.day),[20]);
+ const empty=statisticsHtml(fresh,20);
+ assert.match(empty,/Zatím bez recenzí/);assert.match(empty,/Návštěvy celkem/);assert.match(empty,/Den 20: 0 návštěv/);
+ assert.doesNotMatch(empty,/NaN|Infinity|undefined/);
+ const filled={...fresh,visitors:3,total:500,stats:{visits:5,reviews:3,stars:13,days:[{day:19,visits:2,revenue:200,reviews:1,stars:4},{day:20,visits:3,revenue:300,reviews:2,stars:9}]}};
+ const html=statisticsHtml(filled,20);
+ assert.match(html,/4,3 \/ 5/);assert.match(html,/3 hodnocení/);assert.match(html,/500 Kč/);
+ assert.match(html,/300 Kč/);assert.match(html,/height:100\.00%/);assert.match(html,/stat-day today/);
+ assert.match(html,/Den 19: 2 návštěv/);assert.doesNotMatch(html,/NaN|Infinity|undefined/);
+});
+
+test('expanded terrain adds usable southern and eastern parcels and the main highway reaches both gates',()=>{
+ const s=createWorld(),p=player();s.players.push(p);const water=flow(s);
+ assert.equal(N,64);assert.equal(s.heights.length,4096);assert.ok(s.heights.every(Number.isFinite));
+ assert.equal(GATE_Z,61);assert.equal(publicRoad().length,64);
+ assert.equal(publicRoad()[0],idx(0,61));assert.equal(publicRoad().at(-1),idx(63,61));
+ assert.equal(coords(water.rivers[0].at(-1))[1],63);
+ // New land down by the highway is immediately usable by a small business.
+ const parking=idx(62,60),bike=idx(62,59);
+ assert.ok(!water.wet.has(parking)&&!water.wet.has(bike));
+ act(s,p,{kind:'build',i:parking,type:'parking'});act(s,p,{kind:'build',i:bike,type:'bike'});
+ assert.ok(roadToParking(s,s.buildings[0]));
+});
+
+test('critical reviews distinguish ordinary, excellent and inconvenient trips while five stars remain possible',()=>{
+ const s=createWorld(),p=player();s.players.push(p);
+ const river=flow(s).rivers[0],ordinary={owner:p.id,id:1,type:'boat',path:river.slice(24,33)},excellent={...ordinary,id:2,path:river.slice(15,35)};
+ assert.ok(attractionQuality(s,excellent)>attractionQuality(s,ordinary));
+ const distribution=(route,extras={})=>{
+  const count=[0,0,0,0,0];
+  for(let id=1;id<=200;id++){
+   const review=reviewCustomer(s,route,{id,finishedActivity:true,paid:true,shuttlePaid:true,plan:{},waitTicks:0,...extras});
+   count[review.stars-1]++;
+  }
+  return {count,avg:count.reduce((sum,n,i)=>sum+n*(i+1),0)/200};
+ };
+ const normal=distribution(ordinary),best=distribution(excellent),waited=distribution(excellent,{waitTicks:20}),overpriced=distribution(excellent,{rentalFee:600});
+ assert.equal(normal.count[4],0);assert.ok(normal.count[2]>0&&normal.count[3]>0);
+ assert.ok(best.count[4]>0&&best.count[3]>0);assert.ok(best.avg>normal.avg);
+ assert.ok(waited.avg<best.avg&&waited.count[4]<best.count[4]);
+ assert.ok(overpriced.avg<best.avg);
+});
+
+test('plus and minus controls change only their own rental draft by 10 Kč and respect both limits',async()=>{
+ const {priceDraft,stepRentalPrice,priceSteppersHtml,PRICE_STEP}=await import('./public/pricing.js');
+ const {s,p}=boatSetup(true),building=s.buildings.find(b=>b.type==='boat');
+ const prices=priceDraft(s,building);
+ assert.deepEqual(prices,{boat:180,lake:135});assert.equal(PRICE_STEP,10);
+ prices.boat=stepRentalPrice(prices.boat,1);prices.lake=stepRentalPrice(prices.lake,-1);
+ assert.deepEqual(prices,{boat:190,lake:125});assert.equal(rentalPrice(s,'boat',building.id),180);
+ assert.equal(stepRentalPrice(5,-1),0);assert.equal(stepRentalPrice(0,-1),0);
+ assert.equal(stepRentalPrice(1495,1),1500);assert.equal(stepRentalPrice(1500,1),1500);
+ const html=priceSteppersHtml({boat:0,lake:1500});
+ assert.match(html,/data-rate="boat" data-direction="-1"[^>]* disabled/);
+ assert.match(html,/data-rate="lake" data-direction="1"[^>]* disabled/);
+ assert.match(html,/data-rate="boat" data-direction="1"/);
+ assert.match(html,/data-price-value="boat"[^>]*>0 Kč/);
+ assert.doesNotMatch(html,/<input/);assert.equal((html.match(/<button/g)||[]).length,4);
+ act(s,p,{kind:'price',i:building.i,buildingId:building.id,prices});
+ assert.equal(rentalPrice(s,'boat',building.id),190);assert.equal(rentalPrice(s,'lake',building.id),125);
+});
