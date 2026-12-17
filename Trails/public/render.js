@@ -106,7 +106,12 @@ function waterY(s,water,i){return water.surface.get(i)??s.heights[i]+.10;}
 function parkingY(s,i){
  const [x,y,z]=point(s,i);const hs=[y];for(const u of [-.68,.68])for(const v of [-.64,.64])hs.push(heightAt(s,x+u,z+v));return Math.max(...hs)+.045;
 }
-function deckY(s,water,i){return Math.max(s.heights[i]+.07,(water.surface.get(i)??-Infinity)+.20,s.buildings.some(b=>b.i===i&&['parking','depot','pickup'].includes(b.type))?parkingY(s,i):-Infinity);}
+export function deckY(s,water,i){
+ const {GATE_Z,coords}=geometry(s);
+ // Leave enough headroom for kayaks below the long classic lake crossing.
+ const clearance=s.mapSeed===null&&coords(i)[1]===GATE_Z?.46:.20;
+ return Math.max(s.heights[i]+.07,(water.surface.get(i)??-Infinity)+clearance,s.buildings.some(b=>b.i===i&&['parking','depot','pickup'].includes(b.type))?parkingY(s,i):-Infinity);
+}
 const lerp=(a,b,t)=>a+(b-a)*t;
 function lineHeight(s,water,kind){return (a,b,t)=>lerp(kind==='water'?waterY(s,water,a):deckY(s,water,a),kind==='water'?waterY(s,water,b):deckY(s,water,b),t);}
 function drawRoad(m,s,path,water,main=false){
@@ -120,8 +125,19 @@ function drawRoad(m,s,path,water,main=false){
   ribbon(m,s,path,main?.019:.015,hex('#e7d9a8'),.092,h,0,paramAt(table,d),paramAt(table,Math.min(table.total,d+dash)));
  }
  for(let k=1;k<path.length;k++)if(water.wet.has(path[k])){
+  const longBridge=main&&s.mapSeed===null&&(water.wet.has(path[k-1])||water.wet.has(path[k+1]));
   const [x,y,z]=point(s,path[k]);const deck=deckY(s,water,path[k]);
-  m.box(x,y,z,.16,Math.max(.15,deck-y),.16,hex('#787e76'));
+  // Use spaced piers on the long bridge, with room for paddlers between them.
+  if(!longBridge||k%3===0)m.box(x,y,z,.16,Math.max(.15,deck-y),.16,hex('#787e76'));
+  if(longBridge&&water.wet.has(path[k-1])){
+   const rail=hex('#838e8b');
+   for(const side of [-1,1]){
+    const a=stripPoint(s,path,k-1,side*(width+.015),.15,h);
+    const b=stripPoint(s,path,k,side*(width+.015),.15,h);
+    beam(m,a,b,.035,rail);
+    m.box(b[0],b[1]-.14,b[2],.045,.14,.045,rail);
+   }
+  }
  }
 }
 // Smooth gravel-greenway with separate shoulder, surface, edge paint and
@@ -239,14 +255,43 @@ function boatTrailer(m,x,y,z,dx,dz,loaded,team){
  const l=Math.hypot(dx,dz)||1,rx=dz/l,rz=-dx/l,colors=[team,hex('#f6c966'),hex('#d76e62'),hex('#64b8d7')];
  for(let k=0;k<Math.min(4,loaded);k++){const off=k%2===0?-.086:.086;kayak(m,x+rx*off,y+.16+Math.floor(k/2)*.092,z+rz*off,dx,dz,colors[k],true);}
 }
-function kayak(m,x,y,z,dx,dz,co,carried=false){
+// A double-bladed paddle follows a continuous two-sided stroke cycle.
+// The moving blade enters the water on alternating sides, with the opposite
+// blade recovering overhead. The same shaft drives both of the seated arms.
+export function paddlePose(t){
+ const phase=t*Math.PI*2/1450,roll=.78*Math.sin(phase),yaw=.57*Math.cos(phase);
+ const axis=[Math.cos(roll)*Math.cos(yaw),Math.sin(roll),Math.cos(roll)*Math.sin(yaw)];
+ const center=[0,.18+.016*Math.cos(phase*2),.075];
+ const at=(d)=>center.map((v,k)=>v+axis[k]*d);
+ const strokes=[-1,1].map(side=>({side,grip:at(side*.10),root:at(side*.27),tip:at(side*.42)}));
+ return {center,axis,strokes};
+}
+function drawPaddle(m,q,t,co,arms=true){
+ const {axis,strokes}=paddlePose(t),skin=hex('#efc7a6'),shaft=hex('#424f50'),blade=hex('#f6d681');
+ // q takes transverse, vertical and forward coordinates in the boat frame.
+ const at=p=>q(p[0],p[2],p[1]),shift=(p,d)=>[p[0]-axis[2]*d,p[1],p[2]+axis[0]*d];
+ beam(m,at(strokes[0].root),at(strokes[1].root),.024,shaft);
+ for(const {side,grip,root,tip} of strokes){
+  const inner=root.map((v,k)=>v+(tip[k]-v)*.19),outer=root.map((v,k)=>v+(tip[k]-v)*.88);
+  m.quad(at(shift(inner,-.034)),at(shift(outer,-.046)),at(shift(outer,.046)),at(shift(inner,.034)),blade,false);
+  m.tri(at(shift(outer,-.046)),at(tip),at(shift(outer,.046)),mul(blade,.92),false);
+  beam(m,at(root),at(inner),.028,shaft);
+  if(arms){
+   const shoulder=[side*.066,.20,0],elbow=[side*.092,.145,(grip[2]+.03)*.65];
+   beam(m,at(shoulder),at(elbow),.042,co);
+   beam(m,at(elbow),at(grip),.033,skin);
+   const p=at(grip);m.box(p[0],p[1]-.017,p[2],.036,.034,.036,skin);
+  }
+ }
+}
+export function kayak(m,x,y,z,dx,dz,co,carried=false,paddleTime=null){
  const l=Math.hypot(dx,dz)||1,fx=Math.hypot(dx,dz)?dx/l:0,fz=Math.hypot(dx,dz)?dz/l:1,rx=fz,rz=-fx;
  const q=(u,v,h)=>[x+rx*u+fx*v,y+h,z+rz*u+fz*v];
  const nose=q(0,.27,.055),tail=q(0,-.27,.055),left=q(-.115,.11,.08),right=q(.115,.11,.08),l2=q(-.115,-.13,.08),r2=q(.115,-.13,.08),bottom=q(0,0,0);
  m.tri(nose,left,bottom,mul(co,.8),false);m.tri(nose,bottom,right,co,false);m.tri(left,l2,bottom,mul(co,.86),false);m.tri(right,bottom,r2,co,false);m.tri(l2,tail,bottom,mul(co,.78),false);m.tri(r2,bottom,tail,co,false);
  m.tri(nose,left,right,mul(co,1.06),false);m.quad(left,l2,r2,right,mul(co,1.05),false);m.tri(l2,tail,r2,mul(co,1.07),false);
- if(!carried){m.box(x,y+.075,z,.085,.11,.09,hex('#384647'));m.cone(x,y+.18,z,.048,.07,hex('#e8c2a0'),5,.045);
-  m.quad(q(-.19,.02,.15),q(.19,.035,.15),q(.19,.065,.15),q(-.19,.05,.15),hex('#e3d6b3'),false);}
+ if(!carried){const block=vehicleBlock(m,x,y,z,dx,dz);block(0,.075,0,.112,.12,.10,hex('#384647'));block(0,.111,.018,.116,.085,.10,co);m.cone(x,y+.195,z,.053,.074,hex('#e8c2a0'),6,.045);}
+ if(paddleTime!==null)drawPaddle(m,q,paddleTime,co,!carried);
 }
 function parking(m,s,b){
  const [x,y,z]=point(s,b.i,.04),co=hex('#727e7a');
@@ -430,11 +475,20 @@ function scene(s){
   for(const i of pool){const [x,z]=coords(i);for(let dx=-1;dx<=0;dx++)for(let dz=-1;dz<=0;dz++){let xx=x+dx,zz=z+dz;if(xx>=0&&zz>=0&&xx<N-1&&zz<N-1)renderCells.add(idx(xx,zz));}}
   for(const i of renderCells){const [x,z]=coords(i),a=point(s,i),b=point(s,idx(x+1,z)),c=point(s,idx(x,z+1)),d=point(s,idx(x+1,z+1)),y=lake.level+.012,col=hex(lake.level>s.snowline?'#c1e3e7':'#479eb4');lakeTriangle(m,[a,b,d],y,col);lakeTriangle(m,[a,d,c],y,col);}
  }
+ const lakeInterior=s.mapSeed===null?new Set(water.lakes.filter(l=>l.cells.length>=9).flatMap(l=>l.cells)):new Set();
  for(const p of water.rivers){
   const h=lineHeight(s,water,'water');
-  ribbon(m,s,p,.37,hex('#7b9d91'),.005,h);
-  ribbon(m,s,p,.31,hex('#338ca6'),.018,h);
-  ribbon(m,s,p,.245,hex('#479eb4'),.037,h);
+  // The broad lake surface is already drawn above. Don't draw a narrow
+  // river stripe floating through the middle of the expanded lake.
+  const drawSpan=(a,b)=>{
+   if(b<=a)return;
+   ribbon(m,s,p,.37,hex('#7b9d91'),.005,h,0,a,b);
+   ribbon(m,s,p,.31,hex('#338ca6'),.018,h,0,a,b);
+   ribbon(m,s,p,.245,hex('#479eb4'),.037,h,0,a,b);
+  };
+  let first=0;
+  for(let k=1;k<p.length;k++)if(lakeInterior.has(p[k-1])&&lakeInterior.has(p[k])){drawSpan(first,k-1);first=k;}
+  drawSpan(first,p.length-1);
   const start=p[0],[x,y,z]=point(s,start);m.cone(x,y+.1,z,.28,.18,hex('#647d86'),6,.15);flatDisc(m,s,x,z,.40,waterY(s,water,start)+.12,hex('#b9edf2'));
   for(let k=1;k<p.length;k++)if(snowy(s,p[k-1])&&snowy(s,p[k]))ribbon(m,s,p,.245,hex('#b3e8f4'),.065,h,0,k-1,k);
  }
@@ -741,7 +795,7 @@ export class Renderer{
     if(tourist.phase==='shuttle'||tourist.phase==='expeditionDeparture')continue;
     if(followed&&!(tourist.type==='expedition'&&tourist.phase==='activity')){
      if(tourist.phase==='activity'&&['boat','lake'].includes(tourist.type)){
-      const y=Math.max(heightAt(s,x,z)+.12,lerp(waterY(s,this.water,path[i]),waterY(s,this.water,path[j]),f)+.035);kayak(m,x,y,z,dx,dz,co,true);
+      const y=Math.max(heightAt(s,x,z)+.12,lerp(waterY(s,this.water,path[i]),waterY(s,this.water,path[j]),f)+.035);kayak(m,x,y,z,dx,dz,co,true,t+tourist.id*137);
      }
      if(tourist.phase==='activity'&&tourist.type==='bike')vehicleBlock(m,x,heightAt(s,x,z)+.16,z,dx,dz)(0,.34,.15,.19,.025,.03,hex('#c3cdd0'));
      continue;
@@ -787,7 +841,7 @@ export class Renderer{
     }
     if(tourist.phase==='activity'&&(tourist.type==='boat'||tourist.type==='lake')){
      const y=Math.max(heightAt(s,x,z)+.12,lerp(waterY(s,this.water,path[i]),waterY(s,this.water,path[j]),f)+.035);
-     kayak(m,x,y,z,dx,dz,co);
+     kayak(m,x,y,z,dx,dz,co,false,t+tourist.id*137);
     }else{
      let y=heightAt(s,x,z)+.05;
      if(tourist.phase==='activity'&&tourist.type==='bike'){cyclist(m,x,Math.max(y,heightAt(s,x,z)+.16),z,dx,dz,co,t);continue;}

@@ -138,9 +138,9 @@ test('cycling routes work with connected road and parking; hiking is removed and
 });
 function skiSetup(withLift=true){
  const s=createWorld(),p=player();s.players.push(p);
- const top=idx(42,21),bottom=idx(40,29),rental=idx(39,28),parking=idx(37,26);
+ const top=idx(45,18),bottom=idx(44,36),rental=idx(42,37),parking=idx(41,38);
  act(s,p,{kind:'build',i:rental,type:'ski'});
- act(s,p,{kind:'road',i:idx(38,GATE_Z),end:idx(38,27)});
+ act(s,p,{kind:'road',i:idx(40,GATE_Z),end:idx(40,38)});
  act(s,p,{kind:'build',i:parking,type:'parking'});
  act(s,p,{kind:'route',i:top,end:bottom,type:'ski'});
  if(withLift)act(s,p,{kind:'lift',i:bottom,end:top});
@@ -333,7 +333,7 @@ test('long waits reduce reviews, repeat and unfinished visits cannot rate, high 
 
 test('multiplayer attractions compete for the same finite sport demand and reviews stay private to their own route',()=>{
  const s=createWorld(),p=player('p'),q=player('q');s.players.push(p,q);
- for(const [owner,x,z] of [[p,14,33],[q,44,38]]){
+ for(const [owner,x,z] of [[p,14,33],[q,44,43]]){
   act(s,owner,{kind:'build',i:idx(x,z),type:'bike'});
   act(s,owner,{kind:'road',i:idx(x,GATE_Z),end:idx(x,z+2)});
   act(s,owner,{kind:'build',i:idx(x+1,z+2),type:'parking'});
@@ -359,10 +359,10 @@ test('multiplayer attractions compete for the same finite sport demand and revie
 
 function lakeSetup(){
  const s=createWorld(),p=player();s.players.push(p);
- act(s,p,{kind:'build',i:idx(36,51),type:'boat'});
- act(s,p,{kind:'road',i:idx(38,GATE_Z),end:idx(38,50)});
- act(s,p,{kind:'build',i:idx(37,51),type:'parking'});
- act(s,p,{kind:'route',type:'lake',i:idx(34,51),end:idx(27,51)});
+ act(s,p,{kind:'build',i:idx(35,52),type:'boat'});
+ act(s,p,{kind:'road',i:idx(37,GATE_Z),end:idx(37,51)});
+ act(s,p,{kind:'build',i:idx(36,52),type:'parking'});
+ act(s,p,{kind:'route',type:'lake',i:idx(33,52),end:idx(27,51)});
  return {s,p,r:s.routes[0]};
 }
 test('lake boat rental completes a closed cruise, returns the boat, reviews and pays without a shuttle',()=>{
@@ -888,7 +888,7 @@ test('classic southern lowlands gently undulate while the highway and river outl
  for(const size of [...MAP_SIZES,N]){
   const s=createWorld(1,{size}),g=geometry(s),w=flow(s),road=g.publicRoad();
   const dry=road.filter(i=>!w.wet.has(i)).map(i=>s.heights[i]);
-  assert.ok(dry.length>=size*.9);
+  assert.ok(dry.length>=size*.70);
   assert.ok(new Set(dry.map(h=>h.toFixed(2))).size>15);
   assert.ok(Math.max(...dry)-Math.min(...dry)>.25);
   assert.ok(road.slice(1).every((i,k)=>Math.abs(s.heights[i]-s.heights[road[k]])<.75));
@@ -939,7 +939,8 @@ test('classic lake starts farther south, giving a longer river before entering t
   assert.ok(entry>=previous[size]+5);
   assert.ok(lake.cells.length>60);
   assert.ok(Math.min(...lake.cells.map(i=>g.coords(i)[1]))>(size-1)*.70);
-  assert.ok(g.publicRoad().filter(i=>w.wet.has(i)).length<=2);
+  assert.ok(g.publicRoad().filter(i=>w.wet.has(i)).length>=size*.15);
+  assert.equal(Math.max(...lake.cells.map(i=>g.coords(i)[1])),size-1);
  }
 });
 
@@ -1025,4 +1026,183 @@ test('renderer switches to FPS and back without changing the saved tycoon camera
  assert.equal(JSON.stringify(s),snapshot);
  render.stopFollowing();render.draw(performance.now()+48);assert.equal(projection.at(-1),0);assert.deepEqual(render.camera(),original);
  assert.equal(render.followTourist(-999),false);
+});
+
+test('classic valley is deeper upstream of the lake, southern hills and snowy slopes extend downhill at every map size',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ const priorSnow={60:775,66:934,84:1518,100:2145};
+ for(const size of [...MAP_SIZES,N]){
+  const s=createWorld(1,{size}),g=geometry(s),water=flow(s),scale=(size-1)/65;
+  const cell=(x,z)=>g.idx(Math.round(x*scale),Math.round(z*scale));
+  const snow=s.heights.map((h,i)=>h>=s.snowline?i:-1).filter(i=>i>=0);
+  assert.ok(snow.length>=priorSnow[size]*1.18,'more usable snowy terrain');
+  assert.ok(Math.max(...snow.map(i=>g.coords(i)[1]))>(size-1)*.55,'snow reaches farther south');
+  assert.ok(s.heights[cell(28,36)]<3.0,'deeper upstream valley');
+  assert.ok(s.heights[cell(50,53)]>2.0,'rounded southern foothills');
+  assert.equal(g.coords(water.rivers[0].at(-1))[1],size-1);
+  // A real downhill route on the new snow extension, with a working cable
+  // car, ski rental and accessible parking. Large maps use a shorter lift.
+  const p=player();p.cash=30000;s.players.push(p);
+  const a=cell(45,size===100?21:18),b=cell(44,36),rental=size===100?g.idx(64,55):size===84?g.idx(53,46):cell(42,37),parking=size===100?g.idx(63,55):size===84?g.idx(52,46):cell(41,38),roadEnd=size===100?g.idx(62,55):size===84?g.idx(51,46):cell(40,38);
+  act(s,p,{kind:'build',i:rental,type:'ski'});
+  act(s,p,{kind:'road',i:g.idx(g.coords(roadEnd)[0],g.GATE_Z),end:roadEnd});
+  act(s,p,{kind:'build',i:parking,type:'parking'});
+  act(s,p,{kind:'route',i:a,end:b,type:'ski'});
+  act(s,p,{kind:'lift',i:b,end:a});
+  assert.ok(s.routes[0].path.length>=18);
+  assert.equal(routeStats(s,s.routes[0]).active,true);
+ }
+});
+
+test('mobile header hides the game title while retaining logo, stats and room menu',async()=>{
+ const fs=await import('node:fs/promises');
+ const html=await fs.readFile(new URL('./public/index.html',import.meta.url),'utf8'),css=await fs.readFile(new URL('./public/style.css',import.meta.url),'utf8');
+ assert.match(html,/<header class="topbar">.*class="brand-mark".*class="brand-text".*POHODA.*TYCOON.*id="cash".*id="visitors".*id="copyRoom".*id="leave"/);
+ assert.match(css,/@media\(max-width:640px\),\(max-width:900px\) and \(pointer:coarse\)\{[\s\S]*?\.topbar \.brand-text\{display:none\}/);
+});
+
+test('classic open lake reaches the southern edge, has navigable water and a connected elevated highway bridge at each size',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ const {deckY}=await import('./public/render.js');
+ const previousEastSnow={60:35,66:38,84:49,100:58};
+ for(const size of [...MAP_SIZES,N]){
+  const s=createWorld(1,{size}),g=geometry(s),w=flow(s),lake=[...w.lakes].sort((a,b)=>b.cells.length-a.cells.length)[0];
+  const rows=lake.cells.map(i=>g.coords(i)[1]),edge=lake.cells.filter(i=>g.coords(i)[1]===size-1);
+  assert.ok(edge.length>=size*.15);assert.ok(rows.reduce((a,b)=>a+b)/rows.length>(size-1)*.85);
+  const road=g.publicRoad(),wetRoad=road.filter(i=>w.wet.has(i));
+  assert.ok(wetRoad.length>=size*.15&&wetRoad.length<=size*.30);
+  assert.equal(road.indexOf(wetRoad.at(-1))-road.indexOf(wetRoad[0])+1,wetRoad.length);
+  assert.ok(wetRoad.every(i=>deckY(s,w,i)>=w.surface.get(i)+.45));
+  assert.ok(road.slice(1).every((i,k)=>Math.abs(deckY(s,w,i)-deckY(s,w,road[k]))<.75));
+  const graph=(await import('./public/world.js')).roadNetwork(s);
+  assert.ok(road.slice(1).every((i,k)=>graph.get(i).has(road[k])));
+  const rightSnow=s.heights.map((h,i)=>h>=s.snowline&&g.coords(i)[0]>size*.57?g.coords(i)[1]:-1);
+  assert.ok(Math.max(...rightSnow)<previousEastSnow[size]);
+  // The boundary remains open after a local terrain edit, rather than
+  // turning the large lake into an isolated decorative water patch.
+  const p=player();s.players.push(p);act(s,p,{kind:'raise',i:edge[0],radius:1});
+  const edited=flow(s);assert.equal(g.coords(edited.rivers[0].at(-1))[1],size-1);
+  assert.ok(edited.lakes.some(l=>l.cells.some(i=>g.coords(i)[1]===size-1)));
+ }
+});
+
+test('events tab has a monochrome trophy following the navigation color',async()=>{
+ const fs=await import('node:fs/promises');
+ const html=await fs.readFile(new URL('./public/index.html',import.meta.url),'utf8');
+ const tab=html.match(/<button[^>]*data-tab="events"[^>]*>(.*?)<\/button>/s)?.[1];
+ assert.ok(tab);assert.match(tab,/<svg[^>]*stroke="currentColor"/);assert.match(tab,/<span>Akce<\/span>/);assert.doesNotMatch(tab,/🏆/);
+});
+
+test('classic lake is about a quarter smaller than v3.0 while remaining open to the southern edge',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ const previousArea={60:190,66:228,84:376,100:546};
+ for(const size of [...MAP_SIZES,N]){
+  const s=createWorld(1,{size}),g=geometry(s),w=flow(s),lake=[...w.lakes].sort((a,b)=>b.cells.length-a.cells.length)[0];
+  assert.ok(lake.cells.length<previousArea[size]*.82);
+  assert.ok(lake.cells.length>previousArea[size]*.65);
+  assert.ok(lake.cells.some(i=>g.coords(i)[1]===size-1));
+  assert.equal(g.coords(w.rivers[0].at(-1))[1],size-1);
+ }
+});
+
+test('raising and lowering terrain under a built road and public highway preserves connection and adapts vehicle heights',async()=>{
+ const {roadNetwork}=await import('./public/world.js');
+ const {deckY,touristEyePose,shuttlePose}=await import('./public/render.js');
+ const {s,p,r}=sportBikeSetup();p.cash=30000;
+ for(let k=0;k<200&&!s.tourists.some(t=>t.phase==='carIn');k++)advance(s);
+ const t=s.tourists.find(t=>t.phase==='carIn');
+ assert.ok(t);
+ const road=[...t.plan.road],water=flow(s),built=new Set(s.roads[0].path);
+ const candidates=[
+  road.find((j,k)=>built.has(j)&&coords(j)[1]<GATE_Z-3&&coords(j)[1]>45&&!water.wet.has(j)&&k>0&&k<road.length-1),
+  road.find((j,k)=>coords(j)[1]===GATE_Z&&!water.wet.has(j)&&k>0&&k<road.length-1)
+ ];
+ for(const i of candidates){
+  assert.ok(Number.isInteger(i));
+  const graph=roadNetwork(s),n=road.indexOf(i),oldGround=s.heights[i],oldDeck=deckY(s,flow(s),i),driver={...t,path:road,phase:'carIn',progress:n};
+  const oldEye=touristEyePose(s,flow(s),graph,new Map(),driver,s);
+  const oldBus=shuttlePose(s,flow(s),graph,{path:road,progress:n,phase:'returning'}).van;
+  const before=s.version;
+  act(s,p,{kind:'raise',i,radius:1});
+  assert.equal(s.version,before+1);
+  assert.ok(s.heights[i]>oldGround+.60);
+  const w=flow(s),newDeck=deckY(s,w,i);
+  assert.ok(newDeck>oldDeck+.60);
+  assert.deepEqual(roadNetwork(s),graph);
+  assert.equal(routeStats(s,r).active,true);
+  const raisedEye=touristEyePose(s,w,graph,new Map(),driver,s);
+  const raisedBus=shuttlePose(s,w,graph,{path:road,progress:n,phase:'returning'}).van;
+  assert.ok(raisedEye.y>oldEye.y+.60);
+  assert.ok(raisedBus.y>oldBus.y+.60);
+  advance(s);
+  assert.ok(s.tourists.includes(t),'an existing car still has a valid trip after a road height edit');
+  act(s,p,{kind:'lower',i,radius:1});
+  assert.equal(s.heights[i],oldGround);
+  assert.equal(deckY(s,flow(s),i),oldDeck);
+  assert.deepEqual(roadNetwork(s),graph);
+  assert.equal(routeStats(s,r).active,true);
+ }
+ // Buildings remain protected even though the road itself is editable.
+ const parking=s.buildings.find(b=>b.type==='parking'),h=s.heights[parking.i];
+ act(s,p,{kind:'raise',i:parking.i,radius:1});
+ assert.equal(s.heights[parking.i],h);
+});
+
+test('v3.2 classic lake shrinks modestly again and preserves open waterfront',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ const prev={60:148,66:176,84:288,100:411};
+ for(const size of [...MAP_SIZES,N]){
+  const s=createWorld(1,{size}),g=geometry(s),w=flow(s),lake=[...w.lakes].sort((a,b)=>b.cells.length-a.cells.length)[0];
+  assert.ok(lake.cells.length<prev[size]*.95&&lake.cells.length>prev[size]*.84);
+  assert.ok(lake.cells.some(i=>g.coords(i)[1]===size-1));
+  assert.equal(g.coords(w.rivers[0].at(-1))[1],size-1);
+ }
+});
+
+test('generated maps have interior and side headwaters, central summits, usable lakes and southern drainage across many seeds',async()=>{
+ const {geometry,MAP_SIZES}=await import('./public/world.js');
+ for(const size of MAP_SIZES){
+  const g=geometry(size),cols=new Set(),rows=new Set();let central=0,northern=0,lateral=0,centralPeak=0;
+  for(let seed=0;seed<200;seed++){
+   const s=createWorld(1,{size,mapSeed:seed}),w=flow(s),r=w.rivers[0],source=g.coords(s.springs[0]),peak=g.coords(s.heights.indexOf(Math.max(...s.heights)));
+   const [x,z]=source;
+   rows.add(z);cols.add(x);
+   if(z>size*.35)central++;
+   if(z<size*.15)northern++;
+   if(x<size*.28||x>size*.72)lateral++;
+   if(peak[0]>size*.27&&peak[0]<size*.73&&peak[1]>size*.26&&peak[1]<size*.62)centralPeak++;
+   assert.equal(r[0],s.springs[0]);
+   assert.equal(g.coords(r.at(-1))[1],size-1);
+   assert.ok(r.length>size*.28);
+   assert.ok(w.lakes.some(l=>l.cells.length>=9&&l.level<s.snowline),'navigable lake: '+size+'/'+seed);
+   assert.ok(w.wet.size<size*size*.14,'no runaway flood');
+   assert.ok(s.heights.filter(h=>h>=s.snowline).length>size,'snowy slopes');
+   assert.ok(g.publicRoad().filter(i=>!w.wet.has(i)).length>size*.8);
+  }
+  assert.ok(rows.size>size*.25&&cols.size>size*.35);
+  assert.ok(central>20&&northern>20&&lateral>20&&centralPeak>20);
+ }
+});
+
+test('double paddle alternates submerged blades continuously, moves both grips, and leaves carried kayaks unchanged',async()=>{
+ const {paddlePose,kayak}=await import('./public/render.js');
+ const a=paddlePose(362.5),b=paddlePose(1087.5);
+ assert.ok(a.strokes[0].tip[1]<-.04&&a.strokes[1].tip[1]>.40);
+ assert.ok(b.strokes[1].tip[1]<-.04&&b.strokes[0].tip[1]>.40);
+ assert.ok(Math.abs(Math.hypot(...a.axis)-1)<1e-10);
+ assert.notDeepEqual(a.strokes[0].grip,b.strokes[0].grip);
+ for(let t=0;t<1450;t+=20){
+  const p=paddlePose(t),q=paddlePose(t+1);
+  assert.ok(p.strokes.flatMap(x=>[...x.grip,...x.tip]).every(Number.isFinite));
+  assert.ok(Math.hypot(...p.strokes[0].tip.map((v,k)=>v-q.strokes[0].tip[k]))<.01);
+ }
+ const mesh=(carried,t)=>{
+  const v=[],m={tri(...args){v.push(...args.slice(0,3).flat());},quad(...args){v.push(...args.slice(0,4).flat());},box(...args){v.push(...args.slice(0,6));},cone(...args){v.push(...args.slice(0,5));}};
+  kayak(m,1,1,1,.6,.8,[.4,.7,.8],carried,t);
+  assert.ok(v.every(Number.isFinite));return v;
+ };
+ assert.notDeepEqual(mesh(false,362.5),mesh(false,1087.5));
+ assert.notDeepEqual(mesh(true,362.5),mesh(true,1087.5),'FPS paddle moves too');
+ assert.ok(mesh(true,null).length<mesh(false,362.5).length,'carried boat has no paddler');
+ assert.deepEqual(mesh(true,null),mesh(true,null));
 });

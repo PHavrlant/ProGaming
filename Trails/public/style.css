@@ -108,3 +108,15 @@ footer{height:25px;flex-shrink:0;display:flex;align-items:center;justify-content
 .world.fps-mode .camera .view-toggle{width:auto;padding:0 10px;background:#b4d9ac25}
 .world.fps-mode #map{cursor:grab}
 @media(max-width:640px){.camera .view-toggle{font-size:9px;min-width:32px;padding:0 4px}.fps-panel{left:8px;bottom:8px;width:calc(100% - 112px);padding:8px}.world.fps-mode .map-bottom{bottom:8px!important}.fps-panel small{font-size:9px}}
+
+/* On phones the company/game brand text competes with the live metrics. */
+@media(max-width:640px),(max-width:900px) and (pointer:coarse){
+ .topbar .brand{gap:0;flex-shrink:0}
+ .topbar .brand-text{display:none}
+ .topbar .brand-mark{flex-shrink:0}
+ .topbar .top-stats{margin:0 auto;min-width:0}
+ .topbar .room{flex-shrink:0}
+}
+
+/* Monochrome trophy matches the typographic symbols in the other tabs. */
+nav#tabs .nav-icon{width:1em;height:1em;display:block;margin:0 auto}

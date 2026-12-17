@@ -133,58 +133,95 @@ export const elevation=(s,i)=>s.heights[i];
 export const snowy=(s,i)=>s.heights[i]>=snowline(s);
 export const dist=(a,b,size=N)=>{let [x,z]=coords(a,size),[u,v]=coords(b,size);return Math.hypot(x-u,z-v)};
 export function valley(z){return 29+3.1*Math.sin((z-9)*.145)+1.4*Math.sin((z-9)*.31)}
-// A generated landscape has its own meandering drainage valley, independent
-// mountain masses and lake basins. The classic terrain remains unchanged.
+// Four landscape families, each with a differently placed headwater. A
+// seeded river corridor still drains into the southern road-accessible belt.
 const smoothstep=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
 function generatedShape(seed){
  let k=0;const rand=()=>randomUnit(seed,++k,137),between=(a,b)=>a+(b-a)*rand();
- // Distinct control points allow sweeping S-bends, cross-valley reaches,
- // and rivers that start and end on different sides of the world.
- const knots=[0,12,25,39,52,65].map(z=>({z,x:between(14,51)}));
- const style=Math.floor(rand()*3);
- if(style===0){knots[1].x=between(12,21);knots[3].x=between(43,53);}
- if(style===1){knots[1].x=between(43,53);knots[3].x=between(12,22);}
+ const style=Math.floor(rand()*4),side=rand()<.5?-1:1;
+ // North valleys, a central crater mountain, an off-centre massif, and
+ // rolling mountain chains. The headwater need not be at the top edge.
+ const startZ=style===0?between(1,9):style===1?between(25,34):style===2?between(14,32):between(11,26);
+ const startX=style===1?between(25,40):style===2?(side<0?between(9,18):between(47,56)):between(15,50);
+ const lakeZ=between(Math.max(32,startZ+12),49),outletX=between(12,53);
+ const knots=[{z:0,x:startX},{z:startZ,x:startX},
+  {z:startZ+(lakeZ-startZ)*.38,x:Math.max(8,Math.min(57,startX+between(-18,18)))},
+  {z:lakeZ,x:between(14,51)},{z:54,x:outletX},{z:65,x:outletX+between(-4,4)}];
  const center=z=>{
   z=Math.max(0,Math.min(65,z));
   const j=knots.findIndex((p,i)=>i<knots.length-1&&z<=knots[i+1].z);
   const a=knots[j],b=knots[j+1];
   return a.x+(b.x-a.x)*smoothstep((z-a.z)/(b.z-a.z));
  };
- const peaks=Array.from({length:5+Math.floor(rand()*4)},(_,i)=>{
-  const z=between(0,33),side=i%2?1:-1,x=Math.max(3,Math.min(62,center(z)+side*between(9,24)));
-  return {x,z,rx:between(5,16),rz:between(5,15),h:between(3.2,7.6)};
- });
- const lakeCount=style===2?2:1+(rand()>.64?1:0);
- const lakes=Array.from({length:lakeCount},(_,i)=>({
-  z:lakeCount===1?between(30,46):i===0?between(24,33):between(43,50),
-  rx:between(3.8,8.5),rz:between(3.3,6.7),depth:between(2.4,3.8)
- }));
- return {center,peaks,lakes,phase:between(0,6.28),phase2:between(0,6.28),bank:between(.9,1.35),style};
+ const peaks=[];
+ if(style===1){
+  // Isolated volcanic cone with a shallow summit crater, no lava. Its
+  // source is below the snowy summit, on the southern/lateral slope.
+  peaks.push({x:startX+side*6,z:startZ-7,rx:between(12,17),rz:between(12,17),h:between(13,16),cone:true});
+ }else if(style===2){
+  peaks.push({x:startX-side*5,z:startZ-5,rx:between(10,16),rz:between(12,17),h:between(11,15)});
+ }
+ const count=style===1?3:style===2?5:style===3?8:7;
+ for(let i=0;i<count;i++){
+  const z=style===0?between(0,35):between(3,47),dir=i%2?1:-1;
+  const x=style===0?Math.max(3,Math.min(62,center(z)+dir*between(9,24))):between(5,60);
+  peaks.push({x,z,rx:between(5,13),rz:between(5,13),h:between(style===1?2:4,style===1?5:9)});
+ }
+ const lakes=[{z:lakeZ,rx:between(4.5,8),rz:between(3.2,5.3),depth:between(2.7,3.8)}];
+ if(lakeZ-startZ>23&&rand()>.5)lakes.push({z:between(startZ+7,lakeZ-10),rx:between(3.5,6.2),rz:between(2.8,4.2),depth:between(2.4,3.1)});
+ return {center,peaks,lakes,startX,startZ,phase:between(0,6.28),phase2:between(0,6.28),bank:between(1.05,1.45),style};
 }
 function generatedTerrain(size,seed){
  const shape=generatedShape(seed),h=[],scale=(N-1)/(size-1);
+ const grade=z=>{const start=shape.style===0?8.1:6.5;return start-(start-.95)*Math.max(0,z-shape.startZ)/(56-shape.startZ);};
+ const basinAt=(d,z)=>shape.lakes.reduce((sum,l)=>sum+l.depth*Math.exp(-((d/l.rx)**2+((z-l.z)/l.rz)**2)),0);
+ const outletAt=z=>.83-.052*Math.max(0,z-54);
  for(let row=0;row<size;row++)for(let col=0;col<size;col++){
-  const z=row*scale,x=col*scale,d=x-shape.center(z);
-  const channelMask=Math.exp(-d*d/2.5);
-  const river=8.1-.116*z;
+  const z=row*scale,x=col*scale,d=x-shape.center(z),delta=z-shape.startZ;
+  const channelMask=Math.exp(-d*d/2.5),corridor=smoothstep((delta+4)/4);
+  const river=grade(z);
   const bank=shape.bank*(1-Math.exp(-d*d/13));
-  const hills=shape.peaks.reduce((sum,p)=>sum+p.h*Math.exp(-(((x-p.x)/p.rx)**2+((z-p.z)/p.rz)**2)),0);
-  // Preserve a downhill river corridor even where a mountain fills the valley.
-  const relief=Math.min(11,hills)*(1-Math.exp(-d*d/34));
-  const noise=(.47*Math.sin(x*.29+z*.22+shape.phase)+.25*Math.cos(x*.65-z*.42+shape.phase2))*(1-channelMask);
-  const basin=shape.lakes.reduce((sum,l)=>sum+l.depth*Math.exp(-((d/l.rx)**2+((z-l.z)/l.rz)**2)),0);
-  let y=river+bank+relief+noise-.48*channelMask-basin;
-  // Flat but gently sloping southern belt: dry building sites, road and outlet.
-  const edge=smoothstep((z-53)/8),outlet=.83-.052*Math.max(0,z-54);
+  const hills=shape.peaks.reduce((sum,p)=>{
+   const r=Math.hypot((x-p.x)/p.rx,(z-p.z)/p.rz);
+   return sum+(p.cone?p.h*Math.max(0,1-(Math.hypot(r,.08)-.08)*.78)**1.5-4.5*Math.exp(-((r/.16)**2)):p.h*Math.exp(-r*r));
+  },0);
+  const relief=Math.min(17,hills),cut=1-corridor*Math.exp(-d*d/25);
+  const noise=(.47*Math.sin(x*.29+z*.22+shape.phase)+.25*Math.cos(x*.65-z*.42+shape.phase2))*(1-channelMask*corridor);
+  const basin=basinAt(d,z);
+  // Before the source, blend into freely positioned hills and lowlands.
+  // Downstream a continuous gradient and raised banks keep water in a
+  // coherent valley instead of leaking across a random saddle.
+  // The rising headwater apron fades for many cells at different widths
+  // across the map, so an inland source never produces a straight wall.
+  const apron=19+6*Math.sin(x*.14+shape.phase)+4*Math.cos(x*.27+shape.phase2);
+  const baseBlend=smoothstep((delta+apron)/apron);
+  const base=(2.0+.55*Math.sin(x*.12+shape.phase)+.35*Math.cos(z*.13))*(1-baseBlend)+(river+bank)*baseBlend;
+  const headwall=2.2*Math.exp(-(((delta+2.6)/1.8)**2+(d/7)**2));
+  let y=base+relief*cut+noise-.48*channelMask*corridor-basin+headwall;
+  const edge=smoothstep((z-53)/8),outlet=outletAt(z);
   const low=outlet+1.12*(1-Math.exp(-d*d/4.5))+.15*Math.sin(x*.19+shape.phase)*(1-channelMask);
   y=y*(1-edge)+low*edge;
-  h.push(round(Math.max(.12,Math.min(19,y))));
+  h.push(round(Math.max(.12,Math.min(24,y))));
+ }
+ // Rasterize the same meandering channel continuously even at the
+ // smallest map size, where steep lateral bends can jump several cells
+ // in a single row. The carved bed follows the grade and lake basins.
+ const row0=Math.max(1,Math.ceil(shape.startZ/scale)),colAt=row=>Math.round(shape.center(row*scale)/scale);
+ let prev=colAt(row0);
+ for(let row=row0;row<size;row++){
+  const col=colAt(row),z=row*scale,edge=smoothstep((z-53)/8);
+  const bed=Math.max(.12,(grade(z)-.50-basinAt(0,z))*(1-edge)+outletAt(z)*edge);
+  const steps=Math.max(1,Math.abs(col-prev));
+  for(let j=0;j<=steps;j++){const x=Math.round(prev+(col-prev)*j/steps),i=idx(x,row,size);h[i]=round(Math.min(h[i],bed));}
+  prev=col;
  }
  return h;
 }
-function springColumn(size,seed){
- const scale=(N-1)/(size-1),x=seed===null?valley(scale):generatedShape(seed).center(scale);
- return Math.round(x/scale);
+function springCell(size,seed){
+ const scale=(N-1)/(size-1);
+ if(seed===null)return idx(Math.round(valley(scale)/scale),1,size);
+ const shape=generatedShape(seed),row=Math.max(1,Math.ceil(shape.startZ/scale));
+ return idx(Math.round(shape.center(row*scale)/scale),row,size);
 }
 export function terrain(size=N,seed=null){
  if(seed!==null)return generatedTerrain(size,seed);
@@ -192,23 +229,42 @@ export function terrain(size=N,seed=null){
  for(let row=0;row<size;row++)for(let col=0;col<size;col++){
   const x=col*scale,z=row*scale;
   const ox=x-9,oz=z-9,d=x-valley(z), altitude=1.5+(41-oz)*.174;
-  const ridge=(1-oz/51)*(5.2*Math.exp(-((d+12)**2)/43)+6.8*Math.exp(-((d-12)**2)/40));
+  const ridge=Math.max(0,1-oz/51)*(5.2*Math.exp(-((d+12)**2)/43)+6.8*Math.exp(-((d-12)**2)/40));
+  // Two broad mountain shoulders extend the snowy slopes southwards.
+  // The eastern shoulder is shorter to leave more room above the lake.
+  const mountainShoulders=(4.5*Math.exp(-(((d-17)/8.5)**2+((z-31)/10.5)**2))
+      +3.15*Math.exp(-(((d+21)/7.5)**2+((z-30)/10.5)**2)))*(1-Math.exp(-d*d/60));
   const rough=(.42*Math.sin(ox*.81+oz*.37)+.33*Math.cos(oz*.75-ox*.24))*(.2+Math.min(1,Math.abs(d)/4));
-  // The classic lake lies farther downstream, leaving a longer navigable river.
-  const basin=2.2*Math.exp(-((ox-19)**2+(oz-43)**2)/43);
+  // The classic lake lies farther downstream and opens to the map edge.
+  const basin=2.25*Math.exp(-(((x-29)/5.0)**2+((z-58)/6.3)**2));
+  // A wider, deeper gorge approaches the lake; fade out before the lake's
+  // spill elevation so the upstream river still runs downhill.
+  const gorge=.60*smoothstep((z-28)/8)*(1-smoothstep((z-39)/7))*Math.exp(-d*d/23);
   const channel=-.8*Math.exp(-(d*d)/2.3);
-  // The added southern belt provides dry building land and an open
-  // downstream outlet, rather than flooding the wider border highway.
+  // The southern belt provides dry building land around the lake.
+  // Its central depression is excavated below the highway.
   const outlet=.76-.064*Math.max(0,z-57);
   const channelX=26.2+.22*Math.max(0,z-54);
   const bank=outlet+.90*(1-Math.exp(-((x-channelX)**2)/3.2));
-  const oldFloor=z>=57?bank:.12;
+  const oldFloor=.12+(bank-.12)*smoothstep((z-55.7)/1.8);
   const away=smoothstep((Math.abs(x-channelX)-7)/5);
   const transition=smoothstep((z-52.6-1.0*Math.sin(x*.17)-.55*Math.cos(x*.31))/4.1);
   const rolls=(.30*Math.sin(x*.24+z*.30)+.19*Math.cos(x*.39-z*.29)+.15*Math.sin(z*.55+x*.13))*smoothstep((z-53)/4);
   const rollingFloor=.12+(bank-.12+rolls)*transition;
   const floor=oldFloor*(1-away)+rollingFloor*away;
-  heights.push(round(Math.max(floor, altitude+ridge+rough-basin+channel)));
+  // Rounded foothills blend the basin's shoulders into the southern edge.
+  // Leave the lakeshore and the highway approaches low and buildable.
+  const foothills=(1.65*Math.exp(-(((x-8)/8)**2+((z-53)/7.5)**2))
+      +1.95*Math.exp(-(((x-51)/10)**2+((z-52)/8)**2))
+      +.75*Math.exp(-(((x-61)/7)**2+((z-58)/6)**2)))
+      *smoothstep((Math.abs(x-channelX)-10)/9)*(1-.9*smoothstep((z-59)/6));
+  // An open lake basin continues beyond the southern boundary. Blend its
+  // broad low bed into the existing hill shoulders instead of cutting a wall.
+  const lakeCenter=29+1.4*Math.sin((z-52)*.19);
+  const excavate=smoothstep((z-49)/8)*(1-smoothstep((Math.abs(x-lakeCenter)-2.45)/5.1));
+  const bed=.10+.04*Math.sin(x*.45+z*.28);
+  const ground=Math.max(floor, altitude+ridge+mountainShoulders+rough-basin+channel-gorge)+foothills;
+  heights.push(round(ground*(1-excavate)+bed*excavate));
  }
  return heights;
 }
@@ -229,7 +285,10 @@ export function flow(s){
  const {N,GATE_Z,idx,coords,inside,dist,neighbors,publicRoad}=geometry(s);
  const cached=hydroCache.get(s);if(cached&&cached.rev===(s.hydroRevision??0))return cached.result;
  const fill=new Float64Array(N*N).fill(Infinity),heap=new MinHeap();
- for(let x=0;x<N;x++){let i=idx(x,N-1);fill[i]=s.heights[i];heap.push(i,fill[i]);}
+ // The classic lake continues out of the playable area at a fixed water
+ // level. Random worlds still drain naturally through their actual outlet.
+ const downstream=s.mapSeed===null?.72:-Infinity;
+ for(let x=0;x<N;x++){let i=idx(x,N-1);fill[i]=Math.max(s.heights[i],downstream);heap.push(i,fill[i]);}
  while(heap.length){
   const [i,h]=heap.pop();if(h!==fill[i])continue;
   for(const j of neighbors(i)){
@@ -265,7 +324,7 @@ export function flow(s){
 }
 export function nearWater(s,i,r=2){
  const {N,GATE_Z,idx,coords,inside,dist,neighbors,publicRoad}=geometry(s);const {wet}=flow(s);return [...wet].some(j=>dist(i,j)<=r);}
-export function createWorld(demandSeed=0x5f3759df,{size=N,mapSeed=null}={}){if(size!==N&&!MAP_SIZES.includes(size))throw Error("Neplatná velikost mapy.");if(mapSeed!==null&&(!Number.isInteger(mapSeed)||mapSeed<0||mapSeed>0xffffffff))throw Error("Neplatné semínko mapy.");let heights=terrain(size,mapSeed);return {size,mapSeed,heights,demandSeed,reviews:{},springs:[idx(springColumn(size,mapSeed),1,size)],buildings:[],routes:[],roads:[],lifts:[],tourists:[],shuttles:[],players:[],day:1,tick:0,snowline:9.3,version:0,hydroRevision:0,nextId:1,events:[],eventCooldowns:{}};}
+export function createWorld(demandSeed=0x5f3759df,{size=N,mapSeed=null}={}){if(size!==N&&!MAP_SIZES.includes(size))throw Error("Neplatná velikost mapy.");if(mapSeed!==null&&(!Number.isInteger(mapSeed)||mapSeed<0||mapSeed>0xffffffff))throw Error("Neplatné semínko mapy.");let heights=terrain(size,mapSeed);return {size,mapSeed,heights,demandSeed,reviews:{},springs:[springCell(size,mapSeed)],buildings:[],routes:[],roads:[],lifts:[],tourists:[],shuttles:[],players:[],day:1,tick:0,snowline:9.3,version:0,hydroRevision:0,nextId:1,events:[],eventCooldowns:{}};}
 export const publicRoad=(size=N)=>Array.from({length:size},(_,x)=>idx(x,size-3,size));
 export const isTour=r=>Object.hasOwn(ROUTES,r.type);
 export function roadNetwork(s){

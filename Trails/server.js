@@ -60,14 +60,16 @@ export function act(s,p,a){
   if(s.buildings.some(b=>b.i===i))fail('Tady stojí budova.');
   pay(260);s.springs.push(i);s.hydroRevision++;refreshBoatRoutes(s);
  }else if(a.kind==='raise'||a.kind==='lower'){
-  const radius=a.radius===2?2:1, [x,z]=coords(i),changes=[],roads=roadNetwork(s);
+  // Roads store only their horizontal paths. Changing the ground updates
+  // the road surface and bridge heights without disconnecting the network.
+  const radius=a.radius===2?2:1, [x,z]=coords(i),changes=[];
   for(let dz=-radius;dz<=radius;dz++)for(let dx=-radius;dx<=radius;dx++){
    const d=Math.hypot(dx,dz);if(d>radius||!inside(x+dx,z+dz))continue;
-   const j=idx(x+dx,z+dz);if(s.buildings.some(b=>b.i===j)||roads.has(j)||s.lifts.some(l=>l.bottom===j||l.top===j))continue;
+   const j=idx(x+dx,z+dz);if(s.buildings.some(b=>b.i===j)||s.lifts.some(l=>l.bottom===j||l.top===j))continue;
    const delta=(a.kind==='raise'?1:-1)*.63*(1-d/(radius+1));
    changes.push([j,Math.round(Math.max(.05,Math.min(19,s.heights[j]+delta))*100)/100]);
   }
-  if(!changes.length)fail('Terén pod budovou nebo silnicí nelze upravit.');
+  if(!changes.length)fail('Terén pod budovou nebo stanicí lanovky nelze upravit.');
   pay(radius===2?55:25);for(const [j,h] of changes)s.heights[j]=h;s.hydroRevision++;refreshBoatRoutes(s);
  }else if(a.kind==='delete'){
   let b=s.buildings.find(b=>b.i===i&&b.owner===p.id);

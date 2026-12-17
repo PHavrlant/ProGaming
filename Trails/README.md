@@ -1,4 +1,4 @@
-# POHODA TYCOON v2.8
+# POHODA TYCOON v3.2
 
 Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni sdílejí jednu horskou krajinu, každý vede vlastní cestovní kancelář a má vlastní rozpočet. Nepotřebuje žádné externí knihovny, CDN ani registraci.
 
@@ -18,6 +18,25 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 - Pro vzdálené hraní přes internet je potřeba hostovat Node.js server na veřejně dostupném serveru (ideálně za HTTPS). Samotný HTML soubor nebo kód místnosti nestačí.
 - Port lze nastavit proměnnou `PORT`. Server poslouchá na všech síťových rozhraních. Případně je třeba povolit přístup pro Node.js ve firewallu.
 - Pro sólo hru jednoduše založ vlastní místnost.
+
+## Novinky v3.2
+- Výchozí jezero je opět o něco menší (na střední mapě asi o 10 %), stále má otevřený odtok na jižním okraji a je dost velké pro jezerní půjčovnu.
+- Vodáci na řekách i jezerech pohybují pažemi a střídavě zabírají oběma listy pádla. V FPS je vidět vlastní pohybující se pádlo; lodě na přívěsu a při přenášení zůstávají bez animace.
+- Náhodné mapy střídají severní údolí, izolované kuželovité hory s kráterem, boční masivy i nepravidelné horské řetězce. Poloha pramene, říční zákruty, jezerní kotliny a sněhové plochy jsou náhodné; pramen může ležet až uprostřed mapy. Jižní příjezdová silnice a odtok zůstávají zachovány. Stejná velikost a semínko vytvoří u všech hráčů stejnou krajinu.
+
+## Novinky v3.1
+- Jezero v původním údolí je přibližně o čtvrtinu menší, stále sahá k jižnímu okraji mapy. Příjezdový most je kratší a břehy mají více místa pro stavby.
+- Terén pod hlavní i postavenou silnicí lze zvyšovat a snižovat. Silnice se automaticky překreslí podle nové výšky a propojení silniční sítě zůstane zachované. Nad vodou se stále zachová most s podjezdnou výškou. Budovy a stanice lanovky zůstávají chráněné.
+
+## Novinky v3.0
+- Původní jezero je posunuté na jih, výrazně větší a jeho hladina sahá až k okraji mapy. Jižní hranice simuluje pokračování vody mimo hratelnou oblast, takže odvodnění funguje i po úpravách terénu. Příjezdová silnice tvoří most přes jezero, s vyšší podjezdnou výškou pro vodáky.
+- Pravý horský masiv je o něco kratší, aby uvolnil prostor v údolí. Nové ověřené souřadnice lyžařského a jezerního areálu jsou níže.
+- Karta Akce používá jednobarevnou ikonu poháru v barvě ostatních karet.
+
+## Novinky v2.9
+- Původní údolí má hlubší říční úsek před jezerem, oblé jižní podhůří a plynulejší přechod od jezerní kotliny k příjezdové silnici. Náhodný generátor se nemění.
+- Horské svahy zasahují dále na jih; přibylo přibližně 25 % zasněžené plochy na střední mapě. Nové ověřené lyžařské zázemí a delší sjezdovka jsou v příkladech níže.
+- Na mobilu se v horní herní liště skrývá nápis POHODA TYCOON, logo a důležité statistiky zůstávají.
 
 ## Novinky v2.8
 - Dva pohledy: původní Tycoon kamera a perspektivní FPS kamera očima skutečného návštěvníka. Stiskni tlačítko FPS u ovládání kamery nebo klávesu F; v režimu Prozkoumat lze také dvakrát kliknout na turistu na mapě.
@@ -122,7 +141,7 @@ Originální 3D low-poly HTML multiplayerová hra pro 1–6 hráčů. Všichni s
 - Příjem se připíše při návštěvě půjčovny, nikoli náhodně v časovém intervalu. Každé 4 sekundy se zaplatí drobné provozní náklady. Kanceláře a penziony zvyšují frekvenci příjezdů.
 - V přehledu podnikání uvidíš důvod, proč konkrétní trasa nefunguje, a kapacitu parkování. Kliknutím na parkoviště zjistíš obsazenost a dostupnost po silnici.
 - God mode: voda nově vyplňuje prohlubně do výšky přelivu a pokračuje k dolní hraně mapy. Při drobné změně toku se vodácká trasa automaticky přichytí k blízkému novému korytu. Pokud je přesměrování příliš velké, je potřeba trasu přestavět.
-- Terén pod budovami a silnicí je chráněný. Silnice nad vodou se zobrazí jako most. Silnice lze společně využívat, parkoviště a příjmy patří jejich majiteli.
+- Terén pod budovami a stanicemi lanovek je chráněný. Silnice kopírují upravený terén a nad vodou se zobrazí jako most. Silnice lze společně využívat, parkoviště a příjmy patří jejich majiteli.
 - V přehledu hráčů se řadí kanceláře podle kapitálu.
 
 ### Ověřený příklad vodáckého areálu
@@ -137,13 +156,15 @@ Pro první vodáckou trasu lze použít tyto souřadnice (v detailu mapy se poč
 Příjezd prvního návštěvníka i svoz chvíli trvají, protože auta a minibus skutečně projíždějí silniční sítí. Příklad je ověřený na neupravené výchozí mapě.
 
 ### Ověřený příklad lyžařského areálu
-1. Půjčovna lyží na 40 / 29.
-2. Silnice od 39 / 64 do 39 / 28.
-3. Parkoviště na 38 / 27.
-4. Sjezdovka od 43 / 22 do 41 / 30.
-5. Lanovka od 41 / 30 do 43 / 22 (opačný směr než sjezdovka).
+1. Půjčovna lyží na 43 / 38.
+2. Silnice od 41 / 64 do 41 / 39.
+3. Parkoviště na 42 / 39.
+4. Sjezdovka od 46 / 19 do 45 / 37.
+5. Lanovka od 45 / 37 do 46 / 19 (opačný směr než sjezdovka).
 
-Bez lanovky nebo parkování s příjezdem není sjezdovka v provozu. Příklad je ověřený na neupravené výchozí mapě.
+Na nové střední původní mapě 84 × 84 použij přímo tyto souřadnice (od 1): půjčovna 54 / 47, silnice od 52 / 82 do 52 / 47, parkoviště 53 / 47, sjezdovka 58 / 24 → 57 / 47, lanovka opačně. Na velké mapě 100 × 100: půjčovna 65 / 56, silnice od 63 / 98 do 63 / 56, parkoviště 64 / 56, sjezdovka 70 / 33 → 68 / 56, lanovka opačně.
+
+Bez lanovky nebo parkování s příjezdem není sjezdovka v provozu. Příklady jsou ověřené na neupravené původní krajině.
 
 ### Ověřený příklad cyklistického areálu
 1. Půjčovna kol na 15 / 34.
@@ -152,10 +173,10 @@ Bez lanovky nebo parkování s příjezdem není sjezdovka v provozu. Příklad 
 4. Cyklostezka: klikni na start 15 / 34, potom na bod 20 / 35. Návrat se automaticky uzavře.
 
 ### Ověřený příklad jezerního areálu
-1. Půjčovna lodí na 37 / 52.
-2. Silnice od 39 / 64 do 39 / 51.
-3. Parkoviště na 38 / 52.
-4. V Doprava zvol „Projížďka po jezeře“, klikni na nástup 35 / 52 a potom na bod 28 / 52.
+1. Půjčovna lodí na 36 / 53.
+2. Silnice od 38 / 64 do 38 / 52.
+3. Parkoviště na 37 / 53.
+4. V Doprava zvol „Projížďka po jezeře“, klikni na nástup 34 / 53 a potom na bod 28 / 52.
 
 Turisté se automaticky vrátí na původní břeh, vrátí loď a ohodnotí výlet u auta. Příklad nevyžaduje minibus.
 
