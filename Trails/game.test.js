@@ -1302,3 +1302,718 @@ test('switching quality in an active room recreates graphics resources, preserve
  assert.equal(r.setQuality('high'),false);assert.equal(r.setQuality('bad'),false);assert.equal(r.quality,'high');
  r.stopFollowing();assert.deepEqual(r.camera(),camera);
 });
+
+test('career contract advances from real completed trips, never from mere bookings or historical guests',async()=>{
+ const {newCareer,contractOffers,contractGoals,goalsMet,careerReady}=await import('./public/career.js');
+ const {s,p,r}=sportBikeSetup();p.career=newCareer();
+ const q=player('q');q.career=newCareer();s.players.push(q);
+ for(let k=0;k<2000&&(p.stats?.reviews||0)<3;k++)advance(s);
+ assert.ok(p.stats.reviews>=3);
+ assert.equal(p.career.byType.bike,p.stats.reviews);
+ assert.ok(contractOffers(s,p).some(o=>o.id==='bike'));
+ assert.ok(!contractOffers(s,q).some(o=>o.id==='bike'));
+ act(s,p,{kind:'contractAccept',offerId:'bike',requirements:{bike:0},grant:999999});
+ assert.equal(p.career.contract.requirements.bike,7);
+ assert.equal(p.career.contract.grant,460);
+ assert.equal(contractGoals(p,p.career.contract)[0].value,0);
+ assert.throws(()=>act(s,p,{kind:'contractClaim'}),/ještě/);
+ assert.throws(()=>act(s,p,{kind:'contractAccept',offerId:'guests'}),/současnou/);
+ for(let k=0;k<4000&&!goalsMet(contractGoals(p,p.career.contract));k++)advance(s);
+ assert.ok(careerReady(p));assert.ok(goalsMet(contractGoals(p,p.career.contract)));
+ const cash=p.cash,gross=p.total,visits=p.stats.visits;
+ act(s,p,{kind:'contractClaim'});
+ assert.equal(p.cash,cash+460);assert.equal(p.total,gross);assert.equal(p.stats.visits,visits);
+ assert.equal(p.career.points,1);assert.equal(p.career.contractsDone,1);assert.equal(p.career.contract,null);
+ assert.throws(()=>act(s,p,{kind:'contractClaim'}));assert.equal(p.cash,cash+460);
+ assert.equal(q.career.contractsDone,0);assert.equal(q.career.points,0);
+ act(s,p,{kind:'contractAccept',offerId:'bike'});
+ assert.equal(contractGoals(p,p.career.contract)[0].value,0);
+ act(s,p,{kind:'contractCancel'});assert.equal(p.career.contract,null);assert.equal(p.career.contractsDone,1);
+ act(s,p,{kind:'delete',i:r.path[0]});assert.ok(p.career.byType.bike>=10);
+});
+
+test('career ranks, upgrade limits, escalating contracts and long-term progress are server-validated',async()=>{
+ const {newCareer,RANKS,contractOffers,contractGoals,careerHtml,careerReady}=await import('./public/career.js');
+ const s=createWorld(),p=player(),q=player('q');s.players.push(p,q);p.career=newCareer();q.career=newCareer();p.stats=createPlayerStats(s.day);
+ assert.throws(()=>act(s,p,{kind:'careerPromote'}));assert.throws(()=>act(s,p,{kind:'careerUpgrade',upgrade:'marketing'}));
+ assert.throws(()=>act(s,p,{kind:'contractAccept',offerId:'unknown'}));
+ assert.match(careerHtml(s,p),/Začínající kancelář/);assert.match(careerHtml(s,p,'upgrades'),/Odemkne/);
+ assert.match(careerHtml(s,p),/data-career-action="careerPromote"[^>]*disabled/);
+ const initial=contractOffers(s,p)[0].requirements.trips;
+ p.stats.reviews=320;p.career.positive=120;p.career.contractsDone=11;
+ assert.ok(careerReady(p));
+ const cash=p.cash;
+ for(let i=1;i<RANKS.length;i++)act(s,p,{kind:'careerPromote'});
+ assert.equal(p.cash,cash+RANKS.slice(1).reduce((a,r)=>a+r.grant,0));
+ assert.equal(p.career.rank,5);assert.equal(p.career.points,5);assert.equal(q.career.rank,0);
+ assert.throws(()=>act(s,p,{kind:'careerPromote'}));
+ assert.match(careerHtml(s,p),/Legenda Pohody/);
+ const offers=contractOffers(s,p);assert.ok(offers[0].requirements.trips>initial);
+ act(s,p,{kind:'contractAccept',offerId:'guests'});assert.equal(contractGoals(p,p.career.contract)[0].value,0);
+ assert.throws(()=>act(s,p,{kind:'careerUpgrade',upgrade:'__proto__'}));
+ act(s,p,{kind:'careerUpgrade',upgrade:'marketing'});
+ act(s,p,{kind:'careerUpgrade',upgrade:'marketing'});
+ assert.equal(p.career.points,2);assert.throws(()=>act(s,p,{kind:'careerUpgrade',upgrade:'marketing'}));
+ p.career.points+=10;act(s,p,{kind:'careerUpgrade',upgrade:'marketing'});
+ assert.equal(p.career.upgrades.marketing,3);assert.throws(()=>act(s,p,{kind:'careerUpgrade',upgrade:'marketing'}));
+ assert.match(careerHtml(s,p,'upgrades'),/Maximální úroveň/);
+ assert.doesNotMatch(careerHtml(s,p),/undefined|NaN|Infinity/);
+});
+
+test('career bonus is applied to actual demand, ratings and operating cost, only for the owner',async()=>{
+ const {newCareer}=await import('./public/career.js');
+ const {s,p,r}=sportBikeSetup();p.career=newCareer();
+ const q=player('q');q.career=newCareer();s.players.push(q);
+ const base=demandWeight(s,r);q.career.upgrades.marketing=3;assert.equal(demandWeight(s,r),base);
+ p.career.upgrades.marketing=3;assert.ok(Math.abs(demandWeight(s,r)/base-1.15)<1e-8);
+ const starsAt=(level)=>{p.career.upgrades.service=level;let sum=0;for(let i=1;i<=200;i++)sum+=reviewCustomer(s,r,{id:i,paid:true,finishedActivity:true,plan:{}}).stars;return sum;};
+ assert.ok(starsAt(3)>starsAt(0));
+ const t={id:1000,paid:true,finishedActivity:true,plan:{}};
+ const count=p.career.byType.bike;reviewCustomer(s,r,t);assert.equal(reviewCustomer(s,r,t),null);assert.equal(p.career.byType.bike,count+1);
+ assert.equal(reviewCustomer(s,r,{id:1001,paid:true,finishedActivity:false}),null);
+ assert.equal(p.career.byType.bike,count+1);
+ const clean=createWorld(),a=player(),b=player('b');clean.players.push(a,b);
+ a.career=newCareer();b.career=newCareer();a.career.upgrades.operations=3;
+ for(let n=0;n<10;n++){clean.buildings.push({id:n+1,owner:a.id,type:'office',i:idx(n,15)});clean.buildings.push({id:n+11,owner:b.id,type:'office',i:idx(n,16)});}
+ for(let k=0;k<8;k++)advance(clean);
+ assert.equal(a.cash-b.cash,12);assert.equal(a.lastIncome,-28);assert.equal(b.lastIncome,-40);
+});
+
+test('career specialist, quality, sporting and mixed contracts use new owner-specific counters',async()=>{
+ const {newCareer,contractOffers,contractGoals,goalsMet}=await import('./public/career.js');
+ const {s,p}=sportBikeSetup();p.career=newCareer();p.stats=createPlayerStats(s.day);
+ const {s:exp}=expeditionSetup();
+ // Independent routes on the same classic map with valid access, separate IDs.
+ for(const b of exp.buildings)s.buildings.push({...b,id:s.nextId++});
+ for(const rd of exp.roads)s.roads.push({...rd,id:s.nextId++});
+ for(const route of exp.routes)s.routes.push({...route,id:s.nextId++});
+ s.version++;
+ const offers=contractOffers(s,p);
+ assert.ok(offers.some(o=>o.id==='mix'));assert.ok(offers.some(o=>o.id==='event'));
+ p.stats.reviews=45;p.career.byType={bike:30,expedition:15};p.career.positive=20;p.sportEventCompleted=10;
+ act(s,p,{kind:'contractAccept',offerId:'mix'});
+ p.stats.reviews+=12;p.career.byType.bike+=12;
+ assert.equal(goalsMet(contractGoals(p,p.career.contract)),false);
+ p.stats.reviews+=4;p.career.byType.expedition+=4;
+ assert.equal(goalsMet(contractGoals(p,p.career.contract)),true);
+ act(s,p,{kind:'contractClaim'});
+ act(s,p,{kind:'contractAccept',offerId:'quality'});p.stats.reviews+=5;
+ assert.equal(goalsMet(contractGoals(p,p.career.contract)),false);
+ p.career.positive+=5;act(s,p,{kind:'contractClaim'});
+ act(s,p,{kind:'contractAccept',offerId:'event'});p.sportEventParticipants=50;
+ assert.equal(goalsMet(contractGoals(p,p.career.contract)),false);
+ p.sportEventCompleted+=6;act(s,p,{kind:'contractClaim'});assert.equal(p.career.contractsDone,3);
+});
+
+test('HTTP career actions isolate companies, reject forged progress, and serve the panel module',async()=>{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const base='http://127.0.0.1:'+server.address().port;
+  const call=async(url,data)=>{const r=await fetch(base+url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return {status:r.status,...await r.json()}};
+  const a=await call('/api/create',{name:'Kariéra A'}),b=await call('/api/join',{name:'Kariéra B',code:a.code});
+  const auth=j=>({code:j.code,you:j.you,token:j.token});
+  const accepted=await call('/api/action',{...auth(a),kind:'contractAccept',offerId:'guests',target:0,points:100});
+  assert.equal(accepted.status,200);assert.equal(accepted.state.players[0].career.contract.requirements.trips,8);assert.equal(accepted.state.players[1].career.contract,null);
+  assert.equal((await call('/api/action',{...auth(a),token:b.token,kind:'contractCancel'})).status,404);
+  assert.equal((await call('/api/action',{...auth(b),kind:'contractClaim',owner:a.you})).status,400);
+  assert.equal((await call('/api/action',{...auth(a),kind:'contractClaim',career:{byType:{bike:99999}},stats:{reviews:99999}})).status,400);
+  const own=await call('/api/action',{...auth(b),kind:'contractAccept',offerId:'quality'});
+  assert.equal(own.state.players[0].career.contract.id,'guests');assert.equal(own.state.players[1].career.contract.id,'quality');
+  assert.match(await (await fetch(base)).text(),/data-tab="career"/);
+  assert.equal((await fetch(base+'/career.js')).status,200);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('multiplayer career ranking compares rank, contract count, and positive reviews with escaped names',async()=>{
+ const {newCareer,careerRanking,careerHtml}=await import('./public/career.js');
+ const s=createWorld();
+ const a=player('a'),b=player('b'),c=player('c');
+ s.players.push(a,b,c);for(const q of s.players)q.career=newCareer();
+ a.name='<script>bad</script>';a.career.rank=2;a.career.contractsDone=9;
+ b.career.rank=3;b.career.contractsDone=3;b.career.positive=25;
+ c.career.rank=3;c.career.contractsDone=3;c.career.positive=30;
+ assert.deepEqual(careerRanking(s).map(q=>q.id),['c','b','a']);
+ const html=careerHtml(s,b,'ranking');
+ assert.match(html,/data-career-section="ranking"/);assert.match(html,/&lt;script&gt;bad/);
+ assert.doesNotMatch(html,/<script>/);
+});
+
+function ziplineSetup(size=84,withPickup=true){
+ const s=createWorld(33,{size}),p=player();p.cash=20000;s.players.push(p);
+ const {idx,GATE_Z}=geometryFor36(s);
+ const a=idx(9,40),b=idx(11,63);
+ act(s,p,{kind:'road',i:idx(12,GATE_Z),end:idx(12,44)});
+ for(const [type,x,z] of [['depot',13,44],['parking',11,44],['zipline',10,44]])act(s,p,{kind:'build',i:idx(x,z),type});
+ act(s,p,{kind:'route',type:'zipline',i:a,end:b});
+ if(withPickup)act(s,p,{kind:'build',i:idx(13,62),type:'pickup'});
+ return {s,p,r:s.routes[0],a,b};
+}
+function downhillSetup(size=84,withLift=true){
+ const s=createWorld(33,{size}),p=player();p.cash=20000;s.players.push(p);
+ const {idx,GATE_Z}=geometryFor36(s),positions=size===66?[[44,30],[44,44],[42,44],[41,44],[40,44]]:[[56,38],[56,56],[54,56],[53,57],[52,57]];
+ const [top,bottom,rental,park,rd]=positions.map(([x,z])=>idx(x,z));
+ act(s,p,{kind:'build',i:rental,type:'bike'});act(s,p,{kind:'road',i:idx(positions[4][0],GATE_Z),end:rd});act(s,p,{kind:'build',i:park,type:'parking'});
+ act(s,p,{kind:'route',type:'downhill',i:top,end:bottom});
+ if(withLift)act(s,p,{kind:'lift',i:bottom,end:top});
+ return {s,p,r:s.routes[0],top,bottom,rental,park};
+}
+import {geometry as geometryFor36,ziplineValid,ziplineCableHeight,ziplineStations,nearWater,rentalProducts,sportEventType as eventType36} from './public/world.js';
+test('zipline accepts only clear downhill cables, permits dry pickup stops, and needs complete road-shuttle infrastructure',()=>{
+ const {s,p,r,a,b}=ziplineSetup(84,false),{idx}=geometryFor36(s);
+ assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/zastávka/);
+ assert.equal(routePath(s,'zipline',b,a),null);
+ assert.ok(ziplineValid(s,r.path));
+ assert.ok(!nearWater(s,idx(13,62),2.5));act(s,p,{kind:'build',type:'pickup',i:idx(13,62)});
+ assert.equal(routeStats(s,r).active,true);
+ assert.equal(tripOptions(s,r)[0].depot,s.buildings.find(q=>q.type==='depot').id);
+ assert.ok(ziplineStations(s).includes(a));assert.match(canBuild(s,'office',a,p.id),/stanice/);
+ const j=r.path[Math.floor(r.path.length/2)],before=s.heights[j];
+ s.heights[j]+=8;s.version++;s.hydroRevision++;
+ assert.equal(ziplineValid(s,r.path),false);assert.equal(routeStats(s,r).active,false);
+ s.heights[j]=before;s.version++;s.hydroRevision++;
+ assert.equal(routeStats(s,r).active,true);
+ assert.ok(ziplineCableHeight(s,a,b,0)>ziplineCableHeight(s,a,b,1));
+});
+
+test('zipline riders take the cable, ride a no-trailer van, pay exactly once and review on departure',async()=>{
+ const {newCareer,contractOffers}=await import('./public/career.js');
+ const {s,p,r}=ziplineSetup();p.career=newCareer();
+ const building=s.buildings.find(b=>b.type==='zipline');
+ act(s,p,{kind:'price',i:building.i,buildingId:building.id,prices:{zipline:255}});
+ assert.equal(rentalPrice(s,'zipline',building.id),255);
+ assert.ok(contractOffers(s,p).some(o=>o.id==='zipline'));
+ const paid=new Set(),shuttled=new Set(),phases=new Set(),reviewed=new Set();let rides=false;
+ for(let k=0;k<2000;k++){
+  advance(s);
+  for(const bus of s.shuttles)if(bus.phase!=='idle'){assert.equal(bus.withTrailer,false);assert.ok(bus.passengers.length<=SHUTTLE_CAPACITY);}
+  for(const t of s.tourists){
+   phases.add(t.phase);if(t.paid)paid.add(t.id);if(t.shuttlePaid)shuttled.add(t.id);
+   if(t.phase==='activity'){rides=true;assert.ok(t.paid);}
+   if(t.reviewed){reviewed.add(t.id);assert.equal(t.phase,'carOut');assert.ok(t.shuttlePaid&&t.finishedActivity);}
+  }
+  assert.ok(parkingUsed(s,s.buildings.find(b=>b.type==='parking').id)<=PARK_CAPACITY);
+ }
+ for(const phase of ['carIn','walkToRental','ziplineWaiting','activity','walkToPickup','waiting','shuttle','walkBack','carOut'])assert.ok(phases.has(phase),phase);
+ assert.ok(rides&&reviewed.size>=5);
+ assert.equal(p.total,paid.size*255+shuttled.size*SHUTTLE_FEE);
+ assert.equal(p.stats.reviews,reviewed.size);assert.equal(p.career.byType.zipline,reviewed.size);
+});
+
+test('zipline across water and canoe route share the same actual minibus, pickup, and parking capacity',()=>{
+ const {s,p,r:boat}=boatSetup();p.cash=20000;
+ act(s,p,{kind:'build',i:idx(25,22),type:'zipline'});
+ act(s,p,{kind:'route',type:'zipline',i:idx(21,21),end:idx(28,37)});
+ const zip=s.routes.at(-1),[a]=tripOptions(s,boat),[b]=tripOptions(s,zip);
+ assert.ok(zip.path.some(i=>flow(s).wet.has(i)));
+ assert.equal(a.depot,b.depot);assert.equal(a.pickup,b.pickup);assert.equal(a.parking,b.parking);
+ const transported=new Set(),seenTrailers=new Set();let mixed=false;
+ for(let k=0;k<5000;k++){
+  advance(s);
+  assert.equal(s.shuttles.length,1);
+  const bus=s.shuttles[0];assert.ok(bus.passengers.length<=SHUTTLE_CAPACITY);
+  const riding=s.tourists.filter(t=>bus.passengers.includes(t.id));
+  if(riding.some(t=>t.type==='boat'))assert.equal(bus.withTrailer,true);
+  if(riding.length){seenTrailers.add(bus.withTrailer);if(new Set(riding.map(t=>t.type)).size>1)mixed=true;}
+  for(const t of s.tourists)if(t.reviewed)transported.add(t.type);
+  assert.ok(parkingUsed(s,a.parking)<=PARK_CAPACITY);
+ }
+ assert.deepEqual([...transported].sort(),['boat','zipline']);assert.equal(seenTrailers.size,2);assert.ok(mixed);
+ assert.ok(reviewSummary(s,boat).count>0);assert.ok(reviewSummary(s,zip).count>0);
+});
+
+test('downhill uses the existing bike rental, separate price, and a real lift on snow-free foothills',async()=>{
+ const {newCareer,contractOffers}=await import('./public/career.js');
+ const {s,p,r,top,bottom,rental}=downhillSetup(84,false);p.career=newCareer();
+ assert.equal(snowy(s,bottom),false);assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/lanovka/);
+ assert.ok(liftPath(s,bottom,top));assert.equal(routePath(s,'downhill',bottom,top),null);
+ act(s,p,{kind:'lift',i:bottom,end:top});assert.equal(routeStats(s,r).active,true);
+ assert.deepEqual(rentalProducts('bike'),['bike','downhill']);
+ const b=s.buildings.find(q=>q.i===rental);act(s,p,{kind:'price',i:rental,buildingId:b.id,prices:{downhill:205}});
+ assert.equal(rentalPrice(s,'bike',b.id),145);assert.equal(rentalPrice(s,'downhill',b.id),205);
+ assert.ok(contractOffers(s,p).some(o=>o.id==='downhill'));
+ const paid=new Set(),lifted=new Set(),reviewed=new Set();let activity=false;
+ for(let k=0;k<1300;k++){
+  advance(s);
+  assert.ok(liftRiders(s,s.lifts[0].id)<=LIFT_CAPACITY);
+  for(const t of s.tourists){
+   if(t.paid)paid.add(t.id);if(t.liftPaid)lifted.add(t.id);
+   if(t.phase==='activity'){assert.ok(t.liftPaid);activity=true;}
+   if(t.reviewed){assert.ok(t.liftPaid&&t.finishedActivity);reviewed.add(t.id);}
+  }
+ }
+ assert.ok(activity&&reviewed.size>=5);assert.equal(p.total,paid.size*205+lifted.size*LIFT_FEE);
+ assert.equal(p.career.byType.downhill,reviewed.size);
+ act(s,p,{kind:'delete',i:bottom});assert.equal(routeStats(s,r).active,false);advance(s);assert.equal(s.tourists.length,0);
+});
+
+test('downhill cup uses actual race finishes and a shared-capacity lift',()=>{
+ const {s,p,r}=downhillSetup();assert.equal(eventType36(r.type),'downhill');
+ act(s,p,{kind:'sportEvent',routeId:r.id});
+ const event=s.events[0];for(let k=0;k<650;k++)advance(s);
+ assert.equal(event.status,'finished');assert.ok(event.completed>0&&event.results.length>0&&event.reviews>0);
+ assert.equal(event.revenue,event.paid*event.fee);
+});
+
+test('zipline cable and riders and downhill bicycles render finite meshes at all quality levels, including FPS',async()=>{
+ const {scene,Renderer,touristEyePose,ziplinePose,liftProfile,heightAt}=await import('./public/render.js');
+ for(const setup of [ziplineSetup,downhillSetup]){
+  const {s,r}=setup();for(let n=0;n<2000&&!s.tourists.some(t=>t.type===r.type&&t.phase==='activity');n++)advance(s);
+  const t=s.tourists.find(t=>t.type===r.type&&t.phase==='activity');assert.ok(t);
+  const water=flow(s),roads=(await import('./public/world.js')).roadNetwork(s),lifts=new Map(s.lifts.map(l=>[l.id,liftProfile(s,l)]));
+  const eye=touristEyePose(s,water,roads,lifts,t,s);
+  assert.ok(Object.values(eye).every(Number.isFinite));
+  if(r.type==='zipline'){
+   for(let f=0;f<=1;f+=.025){const q=ziplinePose(s,r.path,f*(r.path.length-1));assert.ok(q.y-heightAt(s,q.x,q.z)>.85);}
+   const q=ziplinePose(s,t.path,t.progress);assert.equal(eye.y,q.y-.26);
+  }
+  for(const quality of ['low','medium','high']){const mesh=scene(s,quality);assert.ok(mesh.v.length>0&&mesh.v.every(Number.isFinite));}
+  globalThis.window={devicePixelRatio:1,addEventListener(){}};globalThis.innerWidth=1000;globalThis.requestAnimationFrame=()=>{};
+  const arrays=[];const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:()=>0,getAttribLocation:()=>1,createBuffer:()=>({}),bufferData:(_,v)=>arrays.push(v)},{get(t,k){return t[k]??(()=>{})}});
+  const renderer=new Renderer({getContext:()=>gl,getBoundingClientRect:()=>({left:0,top:0,width:1000,height:700}),clientWidth:1000,clientHeight:700},{quality:'low'});
+  renderer.setState(s);renderer.draw(performance.now()+20);
+  assert.ok(arrays.at(-1).length>0&&arrays.at(-1).every(Number.isFinite));
+  assert.ok(renderer.followTourist(t.id));renderer.draw(performance.now()+40);
+  assert.ok(renderer.camera().perspective);assert.ok(arrays.at(-1).every(Number.isFinite));
+ }
+});
+
+import {ACCESS,transportFee,tripTotalPrice,roadNetwork as roadNetwork37,rentalServesRoute} from './public/world.js';
+test('larger parking, depot and pickup reach enables real trips at distances above all previous limits',()=>{
+ const s=createWorld(33,{size:84}),p=player();p.cash=20000;s.players.push(p);
+ const {idx,GATE_Z,dist}=geometryFor36(s),rental=idx(10,44),park=idx(13,46),depot=idx(11,50),pickup=idx(13,60),start=idx(9,40),end=idx(11,63);
+ act(s,p,{kind:'road',i:idx(12,GATE_Z),end:idx(12,44)});
+ act(s,p,{kind:'build',type:'zipline',i:rental});
+ act(s,p,{kind:'route',type:'zipline',i:start,end});
+ for(const [type,i] of [['parking',park],['depot',depot],['pickup',pickup]])act(s,p,{kind:'build',type,i});
+ for(const [distance,old,limit] of [[dist(rental,park),3.2,ACCESS.parkingRental],[dist(rental,depot),5,ACCESS.depotRental],[dist(park,depot),4.2,ACCESS.depotParking],[dist(pickup,end),2.5,ACCESS.pickupFinish]]){
+  assert.ok(distance>old&&distance<=limit);
+ }
+ const r=s.routes[0],st=routeStats(s,r);assert.ok(st.active);assert.equal(st.capacity,PARK_CAPACITY);assert.equal(st.liftMode,false);assert.equal(st.directMode,true);
+ const [o]=tripOptions(s,r);assert.equal(o.road.at(-1),park);assert.equal(o.back.at(-1),park);assert.equal(o.toPickup.at(-1),pickup);
+ assert.equal(transportFee('zipline',o),SHUTTLE_FEE);
+ assert.deepEqual(st.totalPrice,{min:ROUTES.zipline.price+SHUTTLE_FEE,max:ROUTES.zipline.price+SHUTTLE_FEE});
+ for(let k=0;k<1300;k++)advance(s);
+ assert.ok(reviewSummary(s,r).count>=3);assert.ok(p.shuttlePassengers>=3);assert.equal(p.liftPassengers,undefined);
+ // Increased reach does not allow stops to be on disconnected land, beyond
+ // the configured radius, or to be taken from another business.
+ act(s,p,{kind:'delete',i:pickup});assert.equal(routeStats(s,r).active,false);
+ assert.notEqual(canBuild(s,'pickup',idx(4,60),p.id),'');
+ const tooFar=idx(13,58);assert.ok(dist(tooFar,end)>ACCESS.pickupFinish);act(s,p,{kind:'build',type:'pickup',i:tooFar});
+ assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/zastávka/);
+ const q=player('q');s.players.push(q);act(s,q,{kind:'build',type:'pickup',i:pickup});
+ assert.equal(routeStats(s,r).active,false);
+});
+
+function ziplineLiftSetup(){
+ const {s,p,r:downhill,top,bottom,park}=downhillSetup();
+ const {idx}=geometryFor36(s);
+ const rental=idx(54,52),depot=idx(51,56),pickup=idx(51,60),start=idx(55,38),end=idx(48,58);
+ for(const [type,i] of [['zipline',rental],['depot',depot],['pickup',pickup]])act(s,p,{kind:'build',type,i});
+ act(s,p,{kind:'route',type:'zipline',i:start,end});
+ return {s,p,downhill,zip:s.routes.at(-1),top,bottom,park,rental,depot,pickup,start,end};
+}
+
+test('zipline can use existing downhill lift and lower parking with no road to the upper station',()=>{
+ const {s,p,downhill,zip,top,bottom,park,rental,depot,pickup,start,end}=ziplineLiftSetup();
+ const {dist}=geometryFor36(s),graph=roadNetwork37(s);
+ const [a]=tripOptions(s,downhill),[b]=tripOptions(s,zip);
+ assert.ok(a&&b);assert.equal(a.parking,b.parking);assert.equal(a.lift,b.lift);
+ assert.ok(!graph.has(start)&&!graph.has(top)&&![...graph.keys()].some(i=>dist(i,top)<ACCESS.ziplineLiftTop));
+ assert.ok(dist(rental,start)>ACCESS.rentalRoute);assert.ok(dist(end,bottom)>ACCESS.liftRoute);
+ assert.ok(dist(park,rental)>3.2&&dist(park,rental)<=ACCESS.parkingRental);
+ assert.equal(b.road.at(-1),park);assert.equal(b.toLift.at(-1),bottom);assert.equal(b.toStart[0],top);assert.equal(b.toStart.at(-1),start);
+ assert.equal(b.toPickup[0],end);assert.equal(b.toPickup.at(-1),pickup);
+ assert.equal(b.shuttleRoad[0],depot);assert.equal(b.shuttleRoad.at(-1),pickup);assert.equal(b.back[0],depot);assert.equal(b.back.at(-1),park);
+ assert.ok(rentalServesRoute(s,zip,s.buildings.find(o=>o.i===rental)));
+ const st=routeStats(s,zip);assert.equal(st.liftMode,true);assert.equal(st.directMode,false);assert.equal(st.capacity,PARK_CAPACITY);
+ assert.equal(transportFee('zipline',b),LIFT_FEE+SHUTTLE_FEE);assert.equal(tripTotalPrice(s,zip,b),385);
+ assert.deepEqual(st.totalPrice,{min:385,max:385});assert.deepEqual(st.price,{min:245,max:245});
+ assert.ok(priceAppeal('zipline',245,b)<priceAppeal('zipline',245));
+});
+
+test('zipline riders actually share downhill lift and parking, ride the shuttle to the lower depot and pay three fees once',async()=>{
+ const {s,p,downhill,zip,park,depot}=ziplineLiftSetup(),{newCareer}=await import('./public/career.js');p.career=newCareer();
+ const {touristEyePose,liftProfile}=await import('./public/render.js');
+ const lifted=new Set(),shuttled=new Set(),paid=new Map(),reviews=new Map(),phases=new Set();
+ const lift=s.lifts[0],water=flow(s),graph=roadNetwork37(s),profiles=new Map([[lift.id,liftProfile(s,lift)]]);
+ let eyeChecked=false,mixedLift=false;
+ for(let k=0;k<3000;k++){
+  advance(s);
+  assert.ok(liftRiders(s,lift.id)<=LIFT_CAPACITY);
+  assert.ok(parkingUsed(s,s.buildings.find(b=>b.i===park).id)<=PARK_CAPACITY);
+  const aboard=s.tourists.filter(t=>t.phase==='liftRide');
+  if(new Set(aboard.map(t=>t.type)).size>1)mixedLift=true;
+  for(const bus of s.shuttles)if(bus.phase!=='idle')assert.equal(bus.withTrailer,false);
+  for(const t of s.tourists){
+   if(t.paid)paid.set(t.id,t.rentalFee);if(t.liftPaid)lifted.add(t.id);if(t.shuttlePaid)shuttled.add(t.id);
+   if(t.type==='zipline'){
+    phases.add(t.phase);assert.equal(t.plan.lift,lift.id);assert.equal(t.plan.back[0],depot);
+    if(t.phase==='activity')assert.ok(t.liftPaid);
+    if(t.phase==='liftRide'&&!eyeChecked){
+     const eye=touristEyePose(s,water,graph,profiles,t,s);assert.ok(Object.values(eye).every(Number.isFinite));eyeChecked=true;
+    }
+    if(t.reviewed)assert.ok(t.paid&&t.liftPaid&&t.shuttlePaid&&t.finishedActivity);
+   }
+   if(t.reviewed)reviews.set(t.id,t.type);
+  }
+ }
+ for(const phase of ['carIn','walkToRental','walkToLift','liftWaiting','liftRide','walkToStart','ziplineWaiting','activity','walkToPickup','waiting','shuttle','walkBack','carOut'])assert.ok(phases.has(phase),phase);
+ assert.ok(eyeChecked&&mixedLift);
+ assert.ok(p.career.byType.zipline>=3&&p.career.byType.downhill>=3);
+ assert.equal(reviews.size,p.stats.reviews);
+ assert.equal(p.total,[...paid.values()].reduce((a,b)=>a+b,0)+lifted.size*LIFT_FEE+shuttled.size*SHUTTLE_FEE);
+ assert.equal(p.liftPassengers,lifted.size);assert.equal(p.shuttlePassengers,shuttled.size);
+ assert.equal(reviewSummary(s,zip).count,p.career.byType.zipline);assert.equal(reviewSummary(s,downhill).count,p.career.byType.downhill);
+});
+
+test('deleting the shared lift cancels its zipline and downhill bookings, releases parking, and never creates fake reviews',()=>{
+ const {s,p,zip,downhill,bottom,park}=ziplineLiftSetup();
+ for(let k=0;k<1200&&!s.tourists.some(t=>t.type==='zipline'&&t.phase==='liftRide');k++)advance(s);
+ assert.ok(s.tourists.some(t=>t.type==='zipline'&&t.phase==='liftRide'));
+ const reviews=p.stats.reviews;
+ act(s,p,{kind:'delete',i:bottom});assert.equal(routeStats(s,zip).active,false);assert.equal(routeStats(s,downhill).active,false);
+ assert.match(routeStats(s,zip).reason,/lanovky/);
+ advance(s);assert.equal(s.tourists.length,0);assert.equal(p.stats.reviews,reviews);assert.equal(parkingUsed(s,s.buildings.find(b=>b.i===park).id),0);
+});
+
+test('two different ski runs farther from the lift can use the same mountain base, parking and lift',async()=>{
+ const {liftRoutes}=await import('./public/world.js');
+ const s=createWorld(33,{size:84}),{idx,GATE_Z,dist}=geometryFor36(s),p=player();p.cash=30000;s.players.push(p);
+ const top=idx(57,23),bottom=idx(56,46),rental=idx(53,46),park=idx(52,46),top2=idx(58,19),bottom2=idx(59,44);
+ for(const a of [{kind:'build',i:rental,type:'ski'},{kind:'road',i:idx(51,GATE_Z),end:idx(51,46)},{kind:'build',i:park,type:'parking'},{kind:'route',i:top,end:bottom,type:'ski'},{kind:'lift',i:bottom,end:top},{kind:'route',i:top2,end:bottom2,type:'ski'}])act(s,p,a);
+ const [one,two]=s.routes,lift=s.lifts[0],parking=s.buildings.find(o=>o.i===park),rent=s.buildings.find(o=>o.i===rental);
+ assert.ok(dist(top,top2)>2.3&&dist(bottom,bottom2)>2.3&&dist(bottom2,rental)>ACCESS.rentalRoute);
+ assert.deepEqual(liftRoutes(s,lift.id).map(r=>r.id),[one.id,two.id]);
+ for(const r of [one,two]){
+  assert.ok(routeStats(s,r).active);
+  const [o]=tripOptions(s,r);assert.equal(o.lift,lift.id);assert.equal(o.rental,rent.id);assert.equal(o.parking,parking.id);
+  assert.equal(o.toStart[0],top);assert.equal(o.toStart.at(-1),r.path[0]);assert.equal(o.back.at(-1),park);
+ }
+ const edges=r=>new Set(r.path.slice(1).map((j,k)=>[r.path[k],j].sort((a,b)=>a-b).join(':')));
+ assert.ok([...edges(one)].every(e=>!edges(two).has(e)));
+ // New routes can use the same endpoints as well, but cannot reuse an edge.
+ const alternative=routePath(s,'ski',top,bottom,p.id);
+ if(alternative){const occupied=new Set([...edges(one),...edges(two)]);assert.ok([...edges({path:alternative})].every(e=>!occupied.has(e)));}
+ let mixed=false,rides=new Set();
+ for(let k=0;k<2600;k++){
+  advance(s);assert.ok(liftRiders(s,lift.id)<=LIFT_CAPACITY);assert.ok(parkingUsed(s,parking.id)<=PARK_CAPACITY);
+  const aboard=s.tourists.filter(t=>t.phase==='liftRide');if(new Set(aboard.map(t=>t.route)).size>1)mixed=true;
+  for(const t of s.tourists){if(t.liftPaid)rides.add(t.id);if(t.phase==='activity')assert.ok(t.liftPaid);}
+ }
+ assert.ok(mixed);assert.ok(reviewSummary(s,one).count>=3);assert.ok(reviewSummary(s,two).count>=3);
+ assert.equal(p.liftPassengers,rides.size);assert.equal(p.liftRevenue,rides.size*LIFT_FEE);
+ act(s,p,{kind:'delete',i:bottom});advance(s);
+ assert.equal(routeStats(s,one).active,false);assert.equal(routeStats(s,two).active,false);assert.equal(s.tourists.length,0);
+});
+
+test('dry roads follow terrain even at bends; wet bridge approaches retain clearance',async()=>{
+ const {heightAt,smoothPathPose,roadSurfaceHeight,roadDeckHeight,MAX_ROAD_BANK,scene,shuttlePose,touristEyePose}=await import('./public/render.js');
+ const s=createWorld(1,{size:84}),{idx,mid}=geometryFor36(s);
+ const path=[idx(8,40),idx(9,40),idx(9,41),idx(10,42)];
+ // An exaggerated cut in the slope near a bend makes center-height
+ // interpolation visibly float; the new strip must hug the true triangles.
+ for(let z=38;z<=44;z++)for(let x=6;x<=12;x++)s.heights[idx(x,z)]=3+(x-6)*.6+(z-38)*.17;
+ s.heights[idx(9,40)]=6.8;s.heights[idx(9,41)]=4.9;s.hydroRevision++;s.version++;
+ const water=flow(s);assert.ok(path.every(i=>!water.wet.has(i)));let oldGap=0;
+ for(let n=0;n<path.length-1;n+=.05){
+  const pos=smoothPathPose(path,n,s.size),{i,j,f,x,z,dz,dx}=pos;
+  const a=path[i],b=path[j];
+  for(const side of [-.32,0,.32]){
+   const xx=x+dz*side,zz=z-dx*side,ground=heightAt(s,xx,zz),h=roadSurfaceHeight(s,water,a,b,f,xx,zz);
+   assert.ok(h-ground>=.04&&h-ground<=.06);
+   oldGap=Math.max(oldGap,(1-f)*s.heights[a]+f*s.heights[b]-ground);
+  }
+  assert.equal(roadDeckHeight(s,water,a,b,f),-Infinity);
+  const car= touristEyePose(s,water,new Map(),new Map(),{path,phase:'carIn',progress:n},s);
+  const bus=shuttlePose(s,water,new Map(),{path,phase:'returning',progress:n}).van;
+  assert.ok(Math.abs(car.y-.24-bus.y)<1e-8);
+  assert.ok(Math.abs(bus.y-heightAt(s,x,z)-.048)<1e-8);
+  assert.ok(Math.abs(bus.bank)<=MAX_ROAD_BANK);
+ }
+ assert.ok(oldGap>.3,'the old center-height deck would have floated visibly');
+ const bridge=publicRoad(s.size),w=flow(s),wet=bridge.filter(i=>w.wet.has(i));assert.ok(wet.length>2);
+ for(const i of wet){const [x,z]=geometryFor36(s).coords(i);assert.ok(roadSurfaceHeight(s,w,i,i,0,x-mid,z-mid)>=w.surface.get(i)+.46);}
+ s.roads.push({owner:'p',path,id:1});s.version++;
+ for(const q of ['low','medium','high'])assert.ok(scene(s,q).v.every(Number.isFinite));
+});
+
+test('vehicle mesh follows a real road grade, banks across the slope, reverses correctly, and bikes tilt on the trail',async()=>{
+ const {roadVehiclePose,bicyclePose,gradeVehicleMesh,shuttlePose,VEHICLE_DIMENSIONS,MAX_ROAD_BANK}=await import('./public/render.js');
+ const s=createWorld(1,{size:84}),{idx,mid}=geometryFor36(s),water={wet:new Set(),surface:new Map()};
+ // Known planar hillside, rising 0.8 along x and 0.25 along z.
+ for(let z=18;z<=26;z++)for(let x=14;x<=24;x++)s.heights[idx(x,z)]=4+.8*(x-18)+.25*(z-22);
+ const path=[idx(18,22),idx(19,22),idx(20,22),idx(21,22)],v=roadVehiclePose(s,water,path,1.4);
+ const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8, a+' != '+b);
+ near(v.grade,.8);near(v.bank,-MAX_ROAD_BANK);
+ const reverse=roadVehiclePose(s,water,[...path].reverse(),1.6);near(reverse.grade,-.8);near(reverse.bank,MAX_ROAD_BANK);
+ const bike=bicyclePose(s,path,1.4);near(bike.grade,.8);near(bike.bank,-.075);
+ const downhill=bicyclePose(s,[...path].reverse(),1.6,true);near(downhill.grade,-.8);
+ const {van,trailer}=shuttlePose(s,water,new Map(),{path,progress:1.6,phase:'returning'});
+ near(van.grade,.8);near(trailer.grade,.8);near(van.bank,-MAX_ROAD_BANK);near(trailer.bank,-MAX_ROAD_BANK);
+ // Rotate actual mesh vertices, not only the data pose. Longitudinal
+ // contact points lie in the sampled slope plane and keep their distances.
+ const m={v:[99,99,99,1,1,1]},flat=[v.x-.2,v.y,v.z,1,0,0,v.x+.2,v.y,v.z,0,1,0,v.x,v.y+.3,v.z,0,0,1];
+ gradeVehicleMesh(m,v,()=>m.v.push(...flat));
+ assert.deepEqual(m.v.slice(0,6),[99,99,99,1,1,1]);
+ assert.ok(m.v[13]>m.v[7]);
+ near((m.v[13]-m.v[7])/(m.v[12]-m.v[6]),.8);
+ near(Math.hypot(m.v[12]-m.v[6],m.v[13]-m.v[7],m.v[14]-m.v[8]),.4);
+ near(Math.hypot(m.v[18]-v.x,m.v[19]-v.y,m.v[20]-v.z),.3);
+ assert.deepEqual([m.v.slice(9,12),m.v.slice(15,18),m.v.slice(21,24)],[[1,0,0],[0,1,0],[0,0,1]]);
+ // A bridge is level over the same sloping terrain. The shape and angle
+ // come from the road deck and not from the bottom of the river.
+ for(const i of path){water.wet.add(i);water.surface.set(i,10);}
+ const bridge=roadVehiclePose(s,water,path,1.5,VEHICLE_DIMENSIONS.van);
+ near(bridge.grade,0);near(bridge.bank,0);assert.ok(bridge.y>10);
+ // A van arriving at a raised flat depot doesn't park diagonally.
+ water.wet.clear();water.surface.clear();s.buildings.push({id:1,i:path.at(-1),type:'depot'});
+ const parked=roadVehiclePose(s,water,path,3,VEHICLE_DIMENSIONS.van);
+ near(parked.grade,0);near(parked.bank,0);
+ const approach=roadVehiclePose(s,water,path,2.9,VEHICLE_DIMENSIONS.van);assert.ok(Math.abs(approach.grade)<1.6);
+ const flatMesh={v:[]};gradeVehicleMesh(flatMesh,parked,()=>flatMesh.v.push(...flat));assert.deepEqual(flatMesh.v,flat);
+ // One-cell parked pose and an articulated turnaround remain finite.
+ const idle=shuttlePose(s,water,new Map(),{path:[path.at(-1)],progress:0,phase:'idle'});
+ near(idle.van.grade,0);near(idle.van.bank,0);
+ const turning=shuttlePose(s,water,new Map(),{path,progress:3,phase:'turning',turnPath:[...path].reverse(),turnProgress:.5});
+ assert.ok([...Object.values(turning.van),...Object.values(turning.trailer)].every(Number.isFinite));
+});
+
+test('both submerged paddle blades travel toward the stern, with a forward recovery out of the water',async()=>{
+ const {paddlePose}=await import('./public/render.js');const power=[0,0],recovery=[0,0];
+ for(let t=0;t<1450;t+=5){
+  const a=paddlePose(t),b=paddlePose(t+1);
+  for(let i=0;i<2;i++){
+   const tip=a.strokes[i].tip,next=b.strokes[i].tip;
+   if(tip[1]<-.015){assert.ok(next[2]<tip[2],'submerged blade must move backward relative to boat');power[i]++;}
+   if(tip[1]>.40&&next[2]>tip[2])recovery[i]++;
+  }
+ }
+ assert.ok(power.every(n=>n>70));assert.ok(recovery.every(n=>n>30));
+});
+
+test('management policies cost real cash, affect demand and service, and suspend paid effects if the budget runs out',async()=>{
+ const {newManagement,selectedPolicyCost,marketingFactor,serviceFactor,chargePolicies}=await import('./public/management.js');
+ const {s,p,r}=sportBikeSetup();p.cash=10000;p.management=newManagement(s.tick);p.management.nextIncidentAt=100000;
+ const w=demandWeight(s,r),beforeMaintenance=p.management.nextIncidentAt;
+ act(s,p,{kind:'managementPolicy',policy:'marketing',level:2});assert.ok(Math.abs(demandWeight(s,r)/w-1.55)<1e-8);
+ act(s,p,{kind:'managementPolicy',policy:'service',level:2});assert.equal(serviceFactor(p),.6);
+ act(s,p,{kind:'managementPolicy',policy:'maintenance',level:2});assert.ok(p.management.nextIncidentAt>beforeMaintenance*2);
+ assert.equal(selectedPolicyCost(p),35);
+ assert.throws(()=>act(s,p,{kind:'managementPolicy',policy:'marketing',level:999}),/Neplatné/);
+ assert.throws(()=>act(s,p,{kind:'managementPolicy',policy:'__proto__',level:1}),/Neplatné/);
+ // Policy charges appear in the operating ledger, not as phantom sales.
+ let firstPaid=null;
+ for(let k=0;k<200;k++){advance(s);const t=s.tourists.find(t=>t.paid);if(t){firstPaid=t;break;}}
+ assert.ok(firstPaid&&firstPaid.managementService===.60);assert.ok(p.management.spent>=35);
+ act(s,p,{kind:'managementPolicy',policy:'service',level:0});
+ assert.equal(firstPaid.managementService,.60);assert.equal(serviceFactor(p),0,'honor the service level bought by a real visitor');
+ assert.equal(chargePolicies(s,p,0),0);assert.equal(marketingFactor(p),1);assert.equal(p.management.suspended,true);
+ assert.equal(chargePolicies(s,p,100),23);assert.equal(p.management.suspended,false);assert.equal(marketingFactor(p),1.55);
+});
+
+test('incident closes only new bookings, owner resolves it with paid or free options, history is bounded and trips finish',async()=>{
+ const {newManagement,INCIDENTS,INCIDENT_HISTORY_LIMIT,advanceManagement}=await import('./public/management.js');
+ const {s,p,r}=sportBikeSetup();p.cash=10000;p.management=newManagement(s.tick);p.management.nextIncidentAt=100000;
+ for(let k=0;k<200&&!s.tourists.some(t=>t.paid);k++)advance(s);
+ const booked=s.tourists.filter(t=>t.route===r.id).map(t=>t.id);assert.ok(booked.length);
+ // Trigger the deterministic actual incident generator, with no fake reviews.
+ p.management.nextIncidentAt=s.tick;p.stats.visits=Math.max(3,p.stats.visits);
+ advanceManagement(s,()=>true,()=>0);const issue=p.management.incident;assert.equal(issue.type,'equipment');assert.equal(issue.route,r.id);
+ assert.equal(routeStats(s,r).active,false);assert.ok(tripOptions(s,r).length,'booked trips retain their plans');
+ assert.equal(attractionDemand(s,r).weight,0);
+ const q=player('other');s.players.push(q);q.management=newManagement(s.tick);assert.throws(()=>act(s,q,{kind:'managementResolve',incidentId:issue.id,option:'express'}),/Incident/);
+ assert.throws(()=>act(s,q,{kind:'managementRoute',routeId:r.id,paused:true}),/majitel/);
+ let initial=p.cash;
+ assert.throws(()=>act(s,p,{kind:'managementResolve',incidentId:issue.id,option:'invalid'}),/Neplatné/);assert.equal(p.cash,initial);
+ for(let k=0;k<250;k++){advance(s);assert.ok(s.tourists.filter(t=>t.route===r.id).every(t=>booked.includes(t.id)));}
+ assert.equal(s.tourists.filter(t=>t.route===r.id).length,0);assert.ok(reviewSummary(s,r).count>0);
+ const cash=p.cash;act(s,p,{kind:'managementResolve',incidentId:issue.id,option:'express'});
+ assert.equal(p.cash,cash-210);assert.equal(p.management.incident.status,'repair');assert.equal(routeStats(s,r).active,false);
+ assert.throws(()=>act(s,p,{kind:'managementResolve',incidentId:issue.id,option:'express'}),/Incident/);
+ for(let k=0;k<4;k++)advance(s);
+ assert.equal(p.management.incident,null);assert.equal(p.management.resolved,1);assert.equal(routeStats(s,r).active,true);assert.equal(p.management.history[0].cost,210);
+ // A route may be paused at will, but an active sport event is protected.
+ act(s,p,{kind:'managementRoute',routeId:r.id,paused:true});assert.equal(routeStats(s,r).active,false);assert.match(routeStats(s,r).reason,/Pozastaveno/);
+ act(s,p,{kind:'managementRoute',routeId:r.id,paused:false});assert.equal(routeStats(s,r).active,true);
+ act(s,p,{kind:'sportEvent',routeId:r.id});
+ assert.throws(()=>act(s,p,{kind:'managementRoute',routeId:r.id,paused:true}),/sportovní akce/);
+ // An unserviceable incident can be resolved free, and the archive stays bounded.
+ s.events=[];p.cash=0;
+ for(let k=0;k<8;k++){
+  delete s.reviews[r.id];p.management.nextIncidentAt=s.tick;advanceManagement(s,()=>true,()=>.9);
+  const i=p.management.incident;assert.equal(i.type,'trail');
+  assert.throws(()=>act(s,p,{kind:'managementResolve',incidentId:i.id,option:'express'}),/Nedostatek/);
+  act(s,p,{kind:'managementResolve',incidentId:i.id,option:'self'});
+  s.tick+=INCIDENTS.trail.options[0].ticks;advanceManagement(s,()=>true,()=>0);
+ }
+ assert.equal(p.management.history.length,INCIDENT_HISTORY_LIMIT);assert.equal(p.management.resolved,9);
+});
+
+test('complaints derive from actual reviews, lower only affected demand until resolved, and do not rewrite ratings',async()=>{
+ const {newManagement,advanceManagement,managementHtml}=await import('./public/management.js');
+ const {s,p,r}=sportBikeSetup();p.cash=10000;p.management=newManagement(s.tick);
+ const [plan]=tripOptions(s,r);const t={id:100000,route:r.id,owner:p.id,type:r.type,paid:true,finishedActivity:true,plan,waitTicks:120,rentalFee:990};
+ const review=reviewCustomer(s,r,t);assert.ok(review.stars<=2);
+ const before=JSON.stringify(s.reviews),base=demandWeight(s,r);
+ p.stats.visits=3;p.management.nextIncidentAt=s.tick;advanceManagement(s,()=>true,()=>0);
+ const issue=p.management.incident;assert.equal(issue.type,'complaint');assert.equal(issue.visitor,t.id);assert.equal(routeStats(s,r).active,true);
+ assert.ok(Math.abs(demandWeight(s,r)/base-.7)<1e-8);
+ const html=managementHtml(s,p,'incidents',k=>ROUTES[k].name,coords,r=>routeStats(s,r),{});
+ assert.match(html,/Stížnost zákazníka/);assert.match(html,/Kompenzovat hosta/);assert.match(html,/data-incident=/);
+ const cash=p.cash;act(s,p,{kind:'managementResolve',incidentId:issue.id,option:'express'});assert.equal(p.cash,cash-100);
+ s.tick+=2;advanceManagement(s,()=>true,()=>0);
+ assert.equal(p.management.incident,null);assert.equal(JSON.stringify(s.reviews),before);
+ p.management.nextIncidentAt=s.tick;advanceManagement(s,()=>true,()=>0);assert.notEqual(p.management.incident.type,'complaint');
+});
+
+test('priority shuttle pre-dispatches for an approaching real paddler, shortens first wait, and economy holds a small queue',async()=>{
+ const {newManagement,dispatchMode}=await import('./public/management.js');
+ const {pickupArrivalTicks}=await import('./public/world.js');
+ const {s,p}=boatSetup();p.cash=20000;p.management=newManagement();p.management.nextIncidentAt=1e7;
+ const depot=s.buildings.find(b=>b.type==='depot');
+ const variants=['standard','priority','economy'].map(mode=>{
+  const c=structuredClone(s),q=c.players[0],d=c.buildings.find(b=>b.id===depot.id);
+  act(c,q,{kind:'managementDispatch',depotId:d.id,mode});
+  assert.equal(dispatchMode(d),mode);
+  return {mode,c,q,d,firstWait:null,leave:null,pre:false};
+ });
+ const stranger=player('stranger');s.players.push(stranger);
+ assert.throws(()=>act(s,stranger,{kind:'managementDispatch',depotId:depot.id,mode:'priority'}),/majitel/);
+ for(const v of variants){
+  const c=v.c;
+  for(let k=0;k<1000;k++){
+   advance(c);const bus=c.shuttles[0];
+   assert.ok(bus.passengers.length<=SHUTTLE_CAPACITY);
+   if(v.leave===null&&['outbound','turning'].includes(bus.phase)){
+    v.leave=c.tick;const q=c.tourists.filter(t=>t.phase==='waiting');
+    v.pre=q.length===0;
+    if(v.pre)assert.ok(c.tourists.some(t=>t.plan.depot===v.d.id&&pickupArrivalTicks(t)>0&&Number.isFinite(pickupArrivalTicks(t))));
+   }
+   if(bus.metrics?.boarded&&v.firstWait===null)v.firstWait=bus.metrics.waitTicks;
+   if(bus.metrics?.boarded>=4)break;
+  }
+  assert.ok(v.firstWait!==null);assert.ok(c.shuttles[0].metrics.boarded>=4);
+  assert.ok(c.shuttles[0].metrics.maxWait>=v.firstWait);
+ }
+ const [standard,priority,economy]=variants;
+ assert.ok(priority.pre);assert.ok(priority.leave<standard.leave);assert.ok(priority.firstWait<standard.firstWait);
+ assert.ok(economy.leave>=standard.leave);
+});
+
+test('management UI shows all editable settings and authenticated room actions stay isolated for both players',async()=>{
+ const {managementHtml}=await import('./public/management.js');
+ const {s,p,r}=boatSetup();const name=k=>ROUTES[k].name,stats=q=>routeStats(s,q);
+ const operations=managementHtml(s,p,'operations',name,coords,stats,{});
+ for(const key of ['marketing','service','maintenance'])assert.match(operations,new RegExp('data-policy="'+key+'"'));
+ const transport=managementHtml(s,p,'transport',name,coords,stats,{idle:'Připraven'});
+ for(const key of ['standard','priority','economy'])assert.match(transport,new RegExp('data-mode="'+key+'"'));
+ const routes=managementHtml(s,p,'routes',name,coords,stats,{});
+ assert.match(routes,/data-management-action="managementRoute"/);assert.match(routes,/data-management-locate/);
+ const html=await (await import('node:fs/promises')).readFile(new URL('./public/index.html',import.meta.url),'utf8');
+ assert.match(html,/data-tab="management"/);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const base='http://127.0.0.1:'+server.address().port;
+  const call=async(path,data)=>{const res=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return {status:res.status,...await res.json()};};
+  const a=await call('/api/create',{name:'Alpha',size:66}),b=await call('/api/join',{name:'Beta',code:a.code});
+  assert.equal(a.status,200);assert.equal(b.status,200);assert.deepEqual(a.state.players[0].management.policies,{marketing:0,service:0,maintenance:0});
+  const auth=j=>({code:j.code,you:j.you,token:j.token});
+  const set=await call('/api/action',{...auth(a),kind:'managementPolicy',policy:'marketing',level:2});assert.equal(set.status,200);
+  assert.equal(set.state.players.find(q=>q.id===a.you).management.policies.marketing,2);
+  assert.equal(set.state.players.find(q=>q.id===b.you).management.policies.marketing,0);
+  assert.equal((await call('/api/action',{...auth(b),kind:'managementResolve',incidentId:999,option:'express'})).status,400);
+  const module=await fetch(base+'/management.js');assert.equal(module.status,200);assert.match(await module.text(),/export function managementAction/);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('roads conform across steep hillsides and at junctions; all facility access strips are hidden',async()=>{
+ const {MAX_ROAD_BANK,roadVehiclePose,roadSurfaceHeight,smoothPathPose,heightAt,scene}=await import('./public/render.js');
+ const s=createWorld(33,{size:84}),{idx,mid,GATE_Z}=geometryFor36(s);
+ const path=Array.from({length:6},(_,k)=>idx(8+k,50)),water={wet:new Set(),surface:new Map()};
+ for(let z=47;z<=53;z++)for(let x=6;x<=15;x++)s.heights[idx(x,z)]=5+.1*(x-8)+1.4*(z-50);
+ let crossfall=0;
+ for(let n=0;n<path.length-1;n+=.1){
+  const q=smoothPathPose(path,n,s.size),v=roadVehiclePose(s,water,path,n);
+  assert.ok(Math.abs(v.bank)<=MAX_ROAD_BANK+1e-9);
+  const surface=side=>roadSurfaceHeight(s,water,path[q.i],path[q.j],q.f,q.x+q.dz*side,q.z-q.dx*side);
+  for(const side of [-.32,-.16,0,.16,.32])
+   assert.ok(Math.abs(surface(side)-heightAt(s,q.x+q.dz*side,q.z-q.dx*side)-.048)<1e-8);
+  crossfall=Math.max(crossfall,Math.abs(surface(.32)-surface(-.32)));
+ }
+ assert.ok(crossfall>.8,'road surface follows the hillside even while vehicle banking is limited');
+ const branch=[path[2],idx(10,51),idx(10,52)],joint=smoothPathPose(path,2,s.size);
+ const h=roadSurfaceHeight(s,water,path[2],path[3],0,joint.x,joint.z);
+ assert.equal(roadSurfaceHeight(s,water,branch[0],branch[1],0,joint.x,joint.z),h);
+ // Rebuilding terrain must preserve the common surface of both road strips.
+ s.heights[path[2]]+=.7;
+ const changed=roadSurfaceHeight(s,water,path[2],path[3],0,joint.x,joint.z);
+ assert.ok(Math.abs(changed-h-.7)<1e-8);
+ assert.equal(roadSurfaceHeight(s,water,branch[0],branch[1],0,joint.x,joint.z),changed);
+ const clean=createWorld(1,{size:84}),q=player();clean.players.push(q);
+ const park=idx(8,GATE_Z-1),depot=idx(12,GATE_Z-1),pickup=idx(16,GATE_Z-1);
+ act(clean,q,{kind:'build',i:park,type:'parking'});
+ act(clean,q,{kind:'build',i:depot,type:'depot'});
+ act(clean,q,{kind:'build',i:pickup,type:'pickup'});
+ assert.ok(roadToParking(clean,clean.buildings.find(o=>o.i===park)));
+ assert.ok(roadBetween(clean,clean.buildings.find(o=>o.i===depot),clean.buildings.find(o=>o.i===pickup)));
+ const mesh=scene(clean,'medium'),drive=[0x68/255,0x74/255,0x75/255];
+ assert.ok(mesh.v.every(Number.isFinite));
+ let driveVertices=0;
+ for(let k=0;k<mesh.v.length;k+=6)if(drive.every((v,j)=>Math.abs(mesh.v[k+3+j]-v)<1e-10))driveVertices++;
+ assert.equal(driveVertices,0,'no visible automatic access strips for any facility');
+});
+
+test('bank finances cash without fake revenue, charges fixed interest and collects scheduled partial and final installments',async()=>{
+ const {loanStatus,loanTerms,bankHtml}=await import('./public/bank.js');
+ const s=createWorld(),p=player();p.cash=0;s.players.push(p);
+ assert.throws(()=>act(s,p,{kind:'bankBorrow',amount:1234}),/Neplatná/);
+ assert.throws(()=>act(s,p,{kind:'bankBorrow',amount:-1000}),/Neplatná/);
+ act(s,p,{kind:'bankBorrow',amount:2500});
+ assert.equal(p.cash,2500);assert.equal(p.total,0);assert.equal(p.bank.loan.interest,300);
+ assert.equal(loanStatus(p,s.day).remaining,2800);assert.equal(loanStatus(p,s.day).next,350);
+ assert.throws(()=>act(s,p,{kind:'bankBorrow',amount:1000}),/stávající/);
+ assert.match(bankHtml(p,s.day),/Aktivní úvěr/);assert.match(bankHtml(p,s.day),/bankRepay/);
+ // Spend most of the principal on real building costs; here simulate the
+ // depleted balance to verify partial installments and arrears exactly.
+ p.cash=100;s.tick=63;advance(s);assert.equal(s.day,2);assert.equal(p.cash,0);
+ assert.equal(loanStatus(p,s.day).due,250);assert.equal(loanStatus(p,s.day).remaining,2700);assert.equal(p.lastIncome,-100);
+ assert.equal(p.total,0);
+ assert.throws(()=>act(s,p,{kind:'bankRepay',amount:250}),/Nedostatek/);
+ p.cash=900;s.tick=127;advance(s);assert.equal(s.day,3);assert.equal(p.cash,300);
+ assert.equal(loanStatus(p,s.day).due,0);assert.equal(p.bank.loan.paid,700);
+ act(s,p,{kind:'bankRepay',amount:250});assert.equal(p.cash,50);assert.equal(p.bank.loan.paid,950);
+ p.cash=1850;act(s,p,{kind:'bankRepay',amount:'all'});assert.equal(p.cash,0);
+ assert.equal(p.bank.loan,null);assert.equal(p.bank.repaid,2800);assert.equal(p.bank.interestPaid,300);assert.equal(p.bank.completed,1);assert.equal(p.total,0);
+ assert.equal(loanStatus(p,s.day),null);assert.match(bankHtml(p,s.day),/bankBorrow/);
+ // A new loan becomes possible only after settling the earlier one.
+ act(s,p,{kind:'bankBorrow',amount:1000});assert.equal(p.cash,1000);assert.deepEqual(loanTerms(1000),{principal:1000,interest:120,total:1120,days:8,installment:140});
+ const other=player('other');s.players.push(other);assert.throws(()=>act(s,other,{kind:'bankRepay',amount:'all'}),/Nemáš/);assert.equal(p.bank.loan.principal,1000);
+ // Miss every remaining scheduled deadline: debt does not compound or turn cash negative.
+ p.cash=0;for(let i=0;i<20;i++){s.tick=(Math.floor(s.tick/64)+1)*64-1;advance(s);assert.equal(p.cash,0);}
+ assert.equal(loanStatus(p,s.day).remaining,1120);assert.equal(loanStatus(p,s.day).due,1120);
+});
+
+test('bank UI and room API support loans per player, and cash shortcut is exposed',async()=>{
+ const {managementHtml}=await import('./public/management.js');
+ const {s,p}=boatSetup();const h=managementHtml(s,p,'bank',k=>ROUTES[k].name,coords,r=>routeStats(s,r),{});
+ for(const amount of [1000,2500,5000])assert.match(h,new RegExp('data-amount="'+amount+'"'));
+ assert.match(h,/12 %/);
+ const fs=await import('node:fs/promises'),html=await fs.readFile(new URL('./public/index.html',import.meta.url),'utf8'),js=await fs.readFile(new URL('./public/game.js',import.meta.url),'utf8');
+ assert.match(html,/<button id="cash"[^>]+aria-label="Otevřít banku"/);assert.match(js,/managementSection='bank'/);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const base='http://127.0.0.1:'+server.address().port;
+  const call=async(path,data)=>{const res=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return {status:res.status,...await res.json()};};
+  const a=await call('/api/create',{name:'Alpha',size:66}),b=await call('/api/join',{name:'Beta',code:a.code});
+  assert.equal(a.status,200);assert.equal(b.status,200);
+  const auth=j=>({code:j.code,you:j.you,token:j.token});
+  const borrow=await call('/api/action',{...auth(a),kind:'bankBorrow',amount:5000});
+  assert.equal(borrow.status,200);const own=borrow.state.players.find(q=>q.id===a.you),other=borrow.state.players.find(q=>q.id===b.you);
+  assert.equal(own.cash,11500);assert.equal(own.bank.loan.total,5600);assert.equal(other.cash,6500);assert.equal(other.bank.loan,null);
+  assert.equal(own.total,0);assert.equal((await call('/api/action',{...auth(a),kind:'bankBorrow',amount:1000})).status,400);
+  assert.equal((await call('/api/action',{...auth(b),kind:'bankRepay',amount:'all'})).status,400);
+  const paid=await call('/api/action',{...auth(a),kind:'bankRepay',amount:'all'});assert.equal(paid.status,200);
+  assert.equal(paid.state.players.find(q=>q.id===a.you).cash,5900);assert.equal(paid.state.players.find(q=>q.id===b.you).cash,6500);
+  assert.equal((await fetch(base+'/bank.js')).status,200);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});

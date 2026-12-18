@@ -1,14 +1,17 @@
-import {recentSportEvents,SPORT_EVENTS,EVENT_DURATION,sportEventType,sportEventForRoute,eventBuildReason,geometry,MONUMENTS,N,DEFAULT_MAP_SIZE,EXPEDITION_CAPACITY,EXPEDITION_COST,TYPES,ROUTES,createWorld,flow,snowy,routePath,routeStats,canBuild,ROAD,roadPath,roadNetwork,parkingUsed,PARK_CAPACITY,roadToParking,SHUTTLE_CAPACITY,SHUTTLE_FEE,SHUTTLE_COST,SHUTTLE_LABELS,LIFT,LIFT_CAPACITY,LIFT_FEE,liftPath,liftCost,liftRiders,liftQueue,routeUnits,lakeShore,rentalType,rentalProducts,rentalPrice,MIN_RENT_PRICE,MAX_RENT_PRICE} from './world.js';
+import {recentSportEvents,SPORT_EVENTS,EVENT_DURATION,sportEventType,sportEventForRoute,eventBuildReason,geometry,MONUMENTS,N,DEFAULT_MAP_SIZE,EXPEDITION_CAPACITY,EXPEDITION_COST,TYPES,ROUTES,createWorld,flow,snowy,routePath,routeStats,canBuild,ROAD,roadPath,roadNetwork,parkingUsed,PARK_CAPACITY,roadToParking,SHUTTLE_CAPACITY,SHUTTLE_FEE,SHUTTLE_COST,SHUTTLE_LABELS,LIFT,LIFT_CAPACITY,LIFT_FEE,liftPath,liftCost,liftRiders,liftQueue,routeUnits,lakeShore,rentalType,rentalProducts,rentalPrice,MIN_RENT_PRICE,MAX_RENT_PRICE,usesShuttle,usesLift,rentalServesRoute,tripOptions,ACCESS,liftRoutes} from './world.js';
 import {Renderer,terrainPalette} from './render.js';
 import {defaultQuality,readQuality,storeQuality,isQuality} from './graphics.js';
+import {careerHtml,careerReady,RANKS} from './career.js';
 import {statisticsHtml} from './statistics.js';
 import {priceDraft,stepRentalPrice,priceSteppersHtml,RATE_NAMES} from './pricing.js';
 import {GameAudio,soundMix,DEFAULT_VOLUME} from './audio.js';
+import {managementHtml,INCIDENTS} from './management.js';
+import {loanRemaining} from './bank.js';
 const $=id=>document.getElementById(id);
 let renderer,graphicQuality=defaultQuality();
 try{graphicQuality=readQuality(window.localStorage,graphicQuality);}catch{}
 try{renderer=new Renderer($('map'),{quality:graphicQuality})}catch(e){$('menuError').textContent='Pro zobrazení hry je nutné aktivní WebGL: '+e.message;throw e}
-let state=createWorld(undefined,{size:DEFAULT_MAP_SIZE}),session=null,tab='build',mode={kind:'inspect'},start=null,radius=1,busy=false,polling=false,selected=null,noticeTimer,tabStamp='';
+let state=createWorld(undefined,{size:DEFAULT_MAP_SIZE}),session=null,tab='build',mode={kind:'inspect'},start=null,radius=1,busy=false,polling=false,selected=null,noticeTimer,tabStamp='',careerStamp='',careerSection='contracts',managementSection='operations';
 renderer.setState(state);
 // This setting is local to the device and does not change the room, map,
 // camera, or tourist simulation. The same menu is available during play.
@@ -67,27 +70,35 @@ function message(text,bad=false){$('notice').className='notice show'+(bad?' bad'
 function accept(j,newRoom=false){
  if(!newRoom&&session&&(session.code!==j.code||session.you!==j.you))return;
  if(!newRoom&&(j.state.version<state.version||j.state.tick<state.tick))return;
- const previousRevenue=me()?.total;
+ const previousRevenue=me()?.total,previousIncident=me()?.management?.incident?.id;
  const next=j.state,changed=newRoom||next.version!==state.version,ticked=next.tick!==state.tick;
  session={code:j.code,you:j.you,token:j.token};
- if(changed){state={...next};if(newRoom){exitFPS();renderer.state=null;renderer.hover=null;selected=null;lastPreview={};}}
+ if(changed){state={...next};if(newRoom){careerSection='contracts';managementSection='operations';exitFPS();renderer.state=null;renderer.hover=null;selected=null;lastPreview={};}}
  else if(ticked){
   // Keep the static world object so flow and trip-planning caches survive ticks.
   // Motion history retains the old arrays instead of changing them in place.
   for(const k of ['tick','day','tourists','shuttles','players','nextId','events','eventCooldowns','reviews'])state[k]=next[k];
  }
- if(changed||ticked){renderer.setState(state);update();if(!newRoom&&Number.isFinite(previousRevenue)&&me()?.total>previousRevenue)sound.effect('income');}
+ if(changed||ticked){renderer.setState(state);update();if(!newRoom&&Number.isFinite(previousRevenue)&&me()?.total>previousRevenue)sound.effect('income');const incident=me()?.management?.incident;if(!newRoom&&incident&&incident.id!==previousIncident)message('Nový incident: '+INCIDENTS[incident.type].name+' · otevři Řízení.',true);else if(!newRoom&&previousIncident&&!incident&&me()?.management?.history?.[0]?.status==='resolved')message('Incident vyřešen.');}
  else $('connection').textContent='Online · aktivní svět';
  if(newRoom)try{sessionStorage.setItem('pohoda-session',JSON.stringify(session))}catch{}
 }
 function update(){
  const p=me();if(!p)return;
- $('cash').textContent=money(p.cash);$('income').textContent=(p.lastIncome>=0?'+':'')+fmt(p.lastIncome);$('income').style.color=p.lastIncome<0?'#ffc49f':'#a6e2ae';$('visitors').textContent=fmt(p.visitors);$('day').textContent=state.day;
+ $('cash').title='Otevřít banku';$('cash').textContent=money(p.cash);$('income').textContent=(p.lastIncome>=0?'+':'')+fmt(p.lastIncome);$('income').style.color=p.lastIncome<0?'#ffc49f':'#a6e2ae';$('visitors').textContent=fmt(p.visitors);$('day').textContent=state.day;
  $('companyName').textContent=p.name;$('companyName').previousElementSibling.style.background=p.color;$('roomCode').textContent=session.code;$('playerCount').textContent=state.players.length+'/6';
- $('players').innerHTML=[...state.players].sort((a,b)=>b.cash-a.cash).map(q=>'<div class="rank-line"><i class="rank-color" style="background:'+q.color+'"></i><span class="rank-name">'+escape(q.name)+(q.id===p.id?' (ty)':'')+'</span><strong>'+fmt(q.cash)+'</strong></div>').join('');
+ const net=q=>q.cash-loanRemaining(q.bank?.loan);
+ $('players').innerHTML=[...state.players].sort((a,b)=>net(b)-net(a)).map(q=>'<div class="rank-line"><i class="rank-color" style="background:'+q.color+'"></i><span class="rank-name">'+escape(q.name)+(q.id===p.id?' (ty)':'')+'</span><strong title="Hotovost '+money(q.cash)+' · dluh '+money(loanRemaining(q.bank?.loan))+'">'+fmt(net(q))+'</strong></div>').join('');
  $('connection').textContent='Online · aktivní svět';
+ const careerButton=$('tabs').querySelector('[data-tab="career"]'),ready=careerReady(p);
+ careerButton.classList.toggle('career-ready',ready);
+ careerButton.title=ready?'Kariéra · odměna k vyzvednutí':'Kariéra';
+ const managementButton=$('tabs').querySelector('[data-tab="management"]'),incident=p.management?.incident;
+ managementButton.classList.toggle('incident-ready',Boolean(incident&&incident.status==='open'));managementButton.title=incident?'Management · '+INCIDENTS[incident.type].name:'Management';
+ const nextCareerStamp=JSON.stringify([state.version,p.stats?.reviews,p.sportEventCompleted,p.career,careerSection==='ranking'?state.players.map(q=>[q.career?.rank,q.career?.contractsDone,q.career?.positive]):null]);
+ const careerChanged=careerStamp!==nextCareerStamp;careerStamp=nextCareerStamp;
  const stamp=(p.stats?.visits??0)+':'+state.buildings.filter(b=>b.owner===p.id&&MONUMENTS[b.type]).map(b=>b.id).join(',');
- if(tab==='overview'||tab==='events'||(tab==='build'&&tabStamp!==stamp)){tabStamp=stamp;drawTools();}
+ if(tab==='overview'||tab==='events'||tab==='management'||(tab==='career'&&careerChanged)||(tab==='build'&&tabStamp!==stamp)){tabStamp=stamp;drawTools();}
  if(selected!==null&&mode.kind==='inspect')detail(selected);
  updateFPS();
 }
@@ -154,6 +165,14 @@ function priceLines(b){
 function priceButton(b){return b.owner===session?.you?'<button class="price-edit" data-price-id="'+b.id+'">Upravit ceny</button>':'';}
 function rentalPricingHtml(b){return rentalProducts(b.type).length?'<div class="rental-price"><small>Cena / osoba</small><b>'+priceLines(b)+'</b>'+priceButton(b)+'</div>':'';}
 function priceRangeLabel(p){return (p.min===p.max?fmt(p.min):fmt(p.min)+'–'+fmt(p.max))+' Kč/os.';}
+function ziplineAccessHtml(st){
+ const mode=st.liftMode&&st.directMode?'Příjezd autem nebo lanovkou':st.liftMode?'Výjezd lanovkou z parkoviště dole':'Příjezd autem k hornímu startu';
+ return mode+'<br>Celkem '+priceRangeLabel(st.totalPrice)+' včetně svozu'+(st.liftMode?(st.directMode?' a případné lanovky':' a lanovky'):'');
+}
+function routeTravelHtml(r,st){
+ if(r.type==='zipline')return ziplineAccessHtml(st)+'<br>Čeká na startu: '+st.ziplineWaiting+' · na svoz '+st.waiting+' · v minibusu '+st.onboard+(st.liftMode?'<br>Lanovka: čeká '+st.liftWaiting+' · jede '+st.liftRiding:'');
+ return priceRangeLabel(st.price)+(usesShuttle(r.type)?' + svoz '+SHUTTLE_FEE+' Kč<br>Čeká '+st.waiting+' · v minibusu '+st.onboard:usesLift(r.type)?' + lanovka '+LIFT_FEE+' Kč<br>Čeká '+st.liftWaiting+' · jede '+st.liftRiding:r.type==='expedition'?'<br>Čeká '+st.expeditionWaiting+' · na výpravě '+st.expeditionRiding:'');
+}
 let editingRental=null;
 function openPriceEditor(id){
  const b=state.buildings.find(b=>b.id===id&&b.owner===session?.you);
@@ -214,7 +233,7 @@ function eventPanel(){
  let html='<div class="panel-title">Sportovní akce</div><div class="guide">Akce přiláká více zájemců po dobu čtyř herních dnů. Účastníci platí startovné navíc, využívají stávající půjčovnu, parkoviště a dopravu.</div>';
  if(running.length)html+='<div class="panel-title">Probíhající akce</div>'+running.map(e=>eventCard(e)).join('');
  html+='<div class="panel-title">Uspořádat akci</div>';
- if(!routes.length)html+='<div class="guide">Postav cyklookruh, vodáckou trasu, projížďku po jezeře nebo sjezdovku.</div>';
+ if(!routes.length)html+='<div class="guide">Postav cyklookruh, vodáckou trasu, projížďku po jezeře sjezdovku nebo downhill.</div>';
  for(const r of routes){
   const spec=SPORT_EVENTS[sportEventType(r.type)],why=eventBuildReason(state,r,p?.id);
   html+='<article class="event-card"><header><b style="color:'+spec.color+'">'+spec.icon+' '+spec.name+'</b></header><small>'+ROUTES[r.type].name+' · '+coords(r.path[0]).map(x=>x+1).join(' / ')+' · '+routeUnits(r.type,r.path)+' p</small><div class="event-meta"><span>Organizace <b>'+money(spec.cost)+'</b></span><span>Startovné <b>'+money(spec.fee)+'</b></span></div><small>Zvýšený zájem ×'+decimal(spec.boost)+(spec.race?' · časovka':' · festival')+'</small><button data-event-route="'+r.id+'" '+(why?'disabled':'')+'>Uspořádat akci</button>'+(why?'<small>'+escape(why)+'</small>':'')+'</article>';
@@ -227,7 +246,7 @@ function eventPanel(){
 }
 function drawTools(){
  const panel=$('tools'),scroll=panel.scrollTop;let html='';
- if(tab==='build'){html='<div class="panel-title">Služby pro turisty</div>'+Object.entries(TYPES).filter(([k])=>!['depot','pickup'].includes(k)&&!MONUMENTS[k]).map(([k,d])=>toolButton(k,d,'build')).join('')+'<div class="guide"><b>Tip:</b> Půjčovnu lodí dej k řece nebo k nástupu na jezero. Půjčovnu kol k začátku okruhu. Půjčovnu lyží a parkoviště k dolní stanici lanovky. Expediční základnu postav u nástupu a parkoviště. Vše připoj k hlavní silnici.</div>';
+ if(tab==='build'){html='<div class="panel-title">Služby pro turisty</div>'+Object.entries(TYPES).filter(([k])=>!['depot','pickup'].includes(k)&&!MONUMENTS[k]).map(([k,d])=>toolButton(k,d,'build')).join('')+'<div class="guide"><b>Tip:</b> Půjčovnu lodí dej k řece nebo k nástupu na jezero. Půjčovnu kol k začátku okruhu nebo dolní stanici downhill lanovky. Zázemí zipline dej nahoru k parkovišti, nebo dolů k lanovce. Půjčovnu lyží a parkoviště k dolní stanici lanovky. Expediční základnu postav u nástupu a parkoviště. Vše připoj k hlavní silnici.</div>';
  const p=me(),visits=p?.stats?.visits??0;
  html+='<div class="panel-title">Monumenty · '+fmt(visits)+' návštěv</div>'+Object.entries(MONUMENTS).map(([k,m])=>{
  const built=state.buildings.some(b=>b.type===k&&b.owner===p?.id),locked=visits<m.unlock;
@@ -235,23 +254,25 @@ function drawTools(){
  return toolButton(k,{...m,desc},'build','',built||locked);
  }).join('')+'<div class="guide">Každý monument můžeš postavit jednou. Zvyšuje zájem o vlastní blízké trasy, dohromady až o 50 %.</div>';
  }
- if(tab==='route'){html='<div class="panel-title">Doprava</div>'+toolButton('road',ROAD,'road','/p')+toolButton('depot',TYPES.depot,'build')+toolButton('pickup',TYPES.pickup,'build')+toolButton('lift',LIFT,'lift','/p')+'<div class="guide"><b>Svoz:</b> Depo umísti k půjčovně a zastávku k cíli vodácké trasy. Spoj je silnicí. '+SHUTTLE_CAPACITY+' míst / lodí, '+SHUTTLE_FEE+' Kč za cestujícího.</div><div class="panel-title">Sportovní trasy a expedice · cena za pole</div>'+Object.entries(ROUTES).map(([k,d])=>toolButton(k,d,'route','/p')).join('')+'<div class="guide">Silnice: klikni na hlavní silnici a potom k plánované půjčovně. Vodáckou trasu a sjezdovku postav shora dolů. Lanovku postav opačně, zdola nahoru. Cyklostezka: vyber start a vzdálený bod okruhu. Jezero: vyber nástup u břehu a vzdálený bod na jezeře; bez svozu. Expedice: vyber nástup a cíl (4–32 polí od sebe). Průvodce se skupinou se vrátí stejnou cestou.</div>';}
+ if(tab==='route'){html='<div class="panel-title">Doprava</div>'+toolButton('road',ROAD,'road','/p')+toolButton('depot',TYPES.depot,'build')+toolButton('pickup',TYPES.pickup,'build')+toolButton('lift',LIFT,'lift','/p')+'<div class="guide"><b>Svoz:</b> Depo umísti k půjčovně a parkovišti (zipline nahoře nebo pod lanovkou); zastávku k cíli trasy. Spoj je silnicí. Jeden minibus může svážet obojí. '+SHUTTLE_CAPACITY+' míst, '+SHUTTLE_FEE+' Kč za cestujícího.</div><div class="panel-title">Sportovní trasy a expedice · cena za pole</div>'+Object.entries(ROUTES).map(([k,d])=>toolButton(k,d,'route','/p')).join('')+'<div class="guide">Silnice: klikni na hlavní silnici a potom k plánované půjčovně. Vodáckou trasu, sjezdovku, zipline i downhill postav shora dolů. Zipline potřebuje volný průlet nad terénem; výjezd lanovkou je volitelný, svoz míří k parkovišti. Downhill potřebuje půjčovnu kol a lanovku u cíle. Lanovku postav opačně, zdola nahoru. Jedna lanovka obslouží všechny vlastní sjezdovky a downhill trasy se začátkem i koncem do '+decimal(ACCESS.liftRoute)+' pole od příslušné stanice. Kapacita je společná. Cyklostezka: vyber start a vzdálený bod okruhu. Jezero: vyber nástup u břehu a vzdálený bod na jezeře; bez svozu. Expedice: vyber nástup a cíl (4–32 polí od sebe). Průvodce se skupinou se vrátí stejnou cestou.</div>';}
  if(tab==='terrain'){html='<div class="panel-title">God mode · společný terén</div>'+Object.entries(terrains).map(([k,d])=>toolButton(k,d,k)).join('')+'<div class="brush"><span>Velikost štětce</span><div><button data-radius="1" class="'+(radius===1?'active':'')+'">Malý</button> <button data-radius="2" class="'+(radius===2?'active':'')+'">Velký</button></div></div><div class="guide">Silnice se při zvedání a snižování přizpůsobí terénu. Budovy a stanice lanovky jsou chráněné. Přesměrování vody může vyřadit sportovní trasu; terén je společný pro všechny.</div>';}
  if(tab==='events')html=eventPanel();
+ if(tab==='career'&&me())html=careerHtml(state,me(),careerSection);
+ if(tab==='management'&&me())html=managementHtml(state,me(),managementSection,type=>ROUTES[type]?.name||'Trasa',coords,r=>routeStats(state,r),SHUTTLE_LABELS);
  if(tab==='overview'){
   const p=me(),b=state.buildings.filter(b=>b.owner===p?.id),rs=state.routes.filter(r=>r.owner===p?.id);
-  html='<div class="panel-title">Tvoje podnikání</div>'+statisticsHtml(p,state.day)+'<div class="business-meta"><span>Budovy <b>'+b.length+'</b> · Trasy <b>'+rs.length+'</b></span><span>Bilance / 4 s <b>'+fmt(p?.lastIncome||0)+' Kč</b></span></div>';
+  html='<div class="panel-title">Tvoje podnikání · '+RANKS[p?.career?.rank||0].name+'</div>'+statisticsHtml(p,state.day)+'<div class="business-meta"><span>Budovy <b>'+b.length+'</b> · Trasy <b>'+rs.length+'</b></span><span>Bilance / 4 s <b>'+fmt(p?.lastIncome||0)+' Kč</b></span></div>';
   const lots=b.filter(x=>x.type==='parking'),used=lots.reduce((a,l)=>a+parkingUsed(state,l.id),0);
   html+='<div class="guide"><b>Parkování:</b> '+used+' / '+(lots.length*PARK_CAPACITY)+' rezervovaných míst · '+lots.filter(l=>roadToParking(state,l)).length+'/'+lots.length+' připojeno</div>';
   const rentals=b.filter(x=>rentalProducts(x.type).length);
   if(rentals.length)html+='<div class="panel-title rental-title">Ceníky služeb</div>'+rentals.map(x=>'<div class="route-info rental-row"><b>'+TYPES[x.type].name+'</b> <small>'+coords(x.i).map(v=>v+1).join(' / ')+'</small>'+rentalPricingHtml(x)+'</div>').join('');
   const buses=(state.shuttles||[]).filter(bus=>bus.owner===p?.id),queue=state.tourists.filter(t=>t.owner===p?.id&&t.phase==='waiting').length,onboard=buses.reduce((a,b)=>a+b.passengers.length,0);
-  if(buses.length||rs.some(r=>r.type==='boat')){html+='<div class="guide"><b>Svoz vodáků:</b> '+buses.length+' × minibus · čeká '+queue+' · ve voze '+onboard+'<br>Odvezeno: '+fmt(p?.shuttlePassengers||0)+' · tržby svozu: '+money(p?.shuttleRevenue||0)+'<br>Náklady na jízdy: '+money(p?.shuttleCost||0)+'</div>';
-   html+=buses.map(bus=>'<div class="route-info"><b style="color:#f9ba63">Minibus s přívěsem</b><br><span class="status">'+SHUTTLE_LABELS[bus.phase]+'</span><br><small>'+bus.passengers.length+'/'+SHUTTLE_CAPACITY+' osob a lodí · '+bus.trips+' jízd</small></div>').join('');
+  if(buses.length||rs.some(r=>usesShuttle(r.type))){html+='<div class="guide"><b>Společný svoz:</b> '+buses.length+' × minibus · čeká '+queue+' · ve voze '+onboard+'<br>Odvezeno: '+fmt(p?.shuttlePassengers||0)+' · tržby svozu: '+money(p?.shuttleRevenue||0)+'<br>Náklady na jízdy: '+money(p?.shuttleCost||0)+'</div>';
+   html+=buses.map(bus=>'<div class="route-info"><b style="color:#f9ba63">Minibus'+(bus.withTrailer!==false?' s přívěsem':'')+'</b><br><span class="status">'+SHUTTLE_LABELS[bus.phase]+'</span><br><small>'+bus.passengers.length+'/'+SHUTTLE_CAPACITY+' osob · '+bus.trips+' jízd</small></div>').join('');
   }
   const lifts=state.lifts.filter(l=>l.owner===p?.id);
-  if(lifts.length||rs.some(r=>r.type==='ski')){html+='<div class="guide"><b>Lanovky:</b> '+lifts.length+' · vyvezeno '+fmt(p?.liftPassengers||0)+' · tržby '+money(p?.liftRevenue||0)+'</div>';
-   html+=lifts.map(l=>'<div class="route-info"><b style="color:#f9e3b4">Lanovka</b><br><span class="status">'+liftRiders(state,l.id)+'/'+LIFT_CAPACITY+' na lanovce · '+liftQueue(state,l.id)+' čeká</span><br><small>'+LIFT_FEE+' Kč / lyžař</small></div>').join('');
+  if(lifts.length||rs.some(r=>usesLift(r.type))){html+='<div class="guide"><b>Lanovky:</b> '+lifts.length+' · vyvezeno '+fmt(p?.liftPassengers||0)+' · tržby '+money(p?.liftRevenue||0)+'</div>';
+   html+=lifts.map(l=>'<div class="route-info"><b style="color:#f9e3b4">Lanovka</b><br><small>Obsluhované trasy: '+liftRoutes(state,l.id).length+'</small><br><span class="status">'+liftRiders(state,l.id)+'/'+LIFT_CAPACITY+' na lanovce · '+liftQueue(state,l.id)+' čeká</span><br><small>'+LIFT_FEE+' Kč / osoba</small></div>').join('');
   }
   const camps=b.filter(x=>x.type==='expedition');
   if(camps.length||rs.some(r=>r.type==='expedition')){
@@ -261,17 +282,35 @@ function drawTools(){
   if(p?.sportEvents)html+='<div class="guide"><b>Sportovní akce:</b> '+fmt(p.sportEvents)+' · účastníci '+fmt(p.sportEventParticipants||0)+' · dokončili '+fmt(p.sportEventCompleted||0)+'<br>Startovné '+money(p.sportEventRevenue||0)+' · organizace '+money(p.sportEventCost||0)+'</div>';
   if(rs.length)html+='<div class="guide">Zájem kolísá podle cen, recenzí, kvality trasy, reklamy a konkurence. Procenta ukazují odhad podílu zájemců, ne obsazenost.</div>';
   if(!rs.length)html+='<div class="guide"><b>První úkol:</b> Propoj hlavní silnici s parkovištěm u půjčovny. Pro vodáky přidej svoz, pro lyžaře lanovku.</div>';
-  html+=rs.map(r=>{let st=routeStats(state,r);return '<div class="route-info"><b style="color:'+ROUTES[r.type].color+'">'+ROUTES[r.type].name+'</b> · '+routeUnits(r.type,r.path)+' p<br><span class="status '+(st.active?'':'off')+'">'+(st.active?'● '+st.reason:'● Mimo provoz')+'</span>'+(sportEventForRoute(state,r)?'<br><b style="color:#f2c56e">🏆 '+SPORT_EVENTS[sportEventType(r.type)].name+'</b>':'')+'<br><small>'+(st.active?'Turisté: '+st.visitors+' · volných míst: '+st.free+' · '+priceRangeLabel(st.price)+(r.type==='boat'?' + svoz '+SHUTTLE_FEE+' Kč<br>Čeká '+st.waiting+' · v minibusu '+st.onboard:r.type==='ski'?' + lanovka '+LIFT_FEE+' Kč<br>Čeká '+st.liftWaiting+' · jede '+st.liftRiding:r.type==='expedition'?'<br>Čeká '+st.expeditionWaiting+' · na výpravě '+st.expeditionRiding:''):escape(st.reason))+'</small>'+ratingHtml(st)+'</div>'}).join('');
+  html+=rs.map(r=>{let st=routeStats(state,r);return '<div class="route-info"><b style="color:'+ROUTES[r.type].color+'">'+ROUTES[r.type].name+'</b> · '+routeUnits(r.type,r.path)+' p<br><span class="status '+(st.active?'':'off')+'">'+(st.active?'● '+st.reason:'● Mimo provoz')+'</span>'+(sportEventForRoute(state,r)?'<br><b style="color:#f2c56e">🏆 '+SPORT_EVENTS[sportEventType(r.type)].name+'</b>':'')+'<br><small>'+(st.active?'Turisté: '+st.visitors+' · volných míst: '+st.free+' · '+routeTravelHtml(r,st):escape(st.reason))+'</small>'+ratingHtml(st)+'</div>'}).join('');
  }
- panel.innerHTML=html;panel.scrollTop=scroll;panel.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>setMode({kind:b.dataset.kind,type:b.dataset.type}));panel.querySelectorAll('[data-event-route]').forEach(b=>b.onclick=async()=>{if(await action({kind:'sportEvent',routeId:Number(b.dataset.eventRoute)}))message('Sportovní akce zahájena!');});panel.querySelectorAll('[data-radius]').forEach(b=>b.onclick=()=>{radius=Number(b.dataset.radius);drawTools()});
+ panel.innerHTML=html;panel.scrollTop=scroll;
+ panel.querySelectorAll('[data-management-locate]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.managementLocate);if(Number.isInteger(i)&&i>=0&&i<state.heights.length){renderer.focus(i);renderer.hover=i;}});
+ panel.querySelectorAll('[data-management-section]').forEach(b=>b.onclick=()=>{managementSection=b.dataset.managementSection;panel.scrollTop=0;drawTools();});
+ panel.querySelectorAll('[data-management-action]').forEach(b=>b.onclick=async()=>{
+  const d=b.dataset,kind=d.managementAction;let args={kind};
+  if(kind==='managementPolicy')args={...args,policy:d.policy,level:Number(d.level)};
+  if(kind==='managementDispatch')args={...args,depotId:Number(d.depot),mode:d.mode};
+  if(kind==='managementRoute')args={...args,routeId:Number(d.route),paused:d.paused==='true'};
+  if(kind==='managementResolve')args={...args,incidentId:Number(d.incident),option:d.option};
+  if(kind==='bankBorrow'||kind==='bankRepay')args={...args,amount:d.amount==='all'?'all':Number(d.amount)};
+  if(await action(args))message(kind==='managementResolve'?'Řešení incidentu zahájeno.':kind==='bankBorrow'?'Úvěr připsán na účet.':kind==='bankRepay'?'Splátka uhrazena.':'Nastavení uloženo.');
+ });
+ panel.querySelectorAll('[data-career-section]').forEach(b=>b.onclick=()=>{careerSection=b.dataset.careerSection;panel.scrollTop=0;drawTools();});
+ panel.querySelectorAll('[data-career-action]').forEach(b=>b.onclick=async()=>{
+  const kind=b.dataset.careerAction,value=b.dataset.careerValue,labels={careerPromote:'Nová kariérní úroveň!',contractAccept:'Zakázka přijata.',contractCancel:'Zakázka zrušena.',contractClaim:'Zakázka splněna! Připsána odměna a rozvojový bod.',careerUpgrade:'Kancelář vylepšena!'};
+  if(await action({kind,offerId:value,upgrade:value}))message(labels[kind]);
+ });
+ panel.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>setMode({kind:b.dataset.kind,type:b.dataset.type}));panel.querySelectorAll('[data-event-route]').forEach(b=>b.onclick=async()=>{if(await action({kind:'sportEvent',routeId:Number(b.dataset.eventRoute)}))message('Sportovní akce zahájena!');});panel.querySelectorAll('[data-radius]').forEach(b=>b.onclick=()=>{radius=Number(b.dataset.radius);drawTools()});
 }
+$('cash').onclick=()=>{if(!me())return;if($('panelBody').hidden)$('collapse').click();tab='management';managementSection='bank';$('tabs').querySelectorAll('button').forEach(q=>q.classList.toggle('active',q.dataset.tab==='management'));setMode({kind:'inspect'});};
 function hint(){
  const k=mode.kind,d=TYPES[mode.type]||ROUTES[mode.type]||(mode.kind==='road'?ROAD:mode.kind==='lift'?LIFT:null);
- $('hint').textContent=k==='inspect'?'Klikni na mapu pro detail místa.':k==='delete'?'Vyber vlastní budovu, silnici, lanovku nebo trasu k odstranění.':(k==='route'||k==='road'||k==='lift')?(start===null?d.name+(k==='lift'?': vyber dolní stanici.':mode.type==='bike'?': vyber start okruhu u půjčovny.':mode.type==='lake'?': vyber nástup na vodě u břehu.':mode.type==='expedition'?': vyber nástup u základny.':': vyber začátek.'):(k==='lift'?'Vyber horní stanici. ESC zruší.':mode.type==='bike'?'Vyber vzdálený bod (4–23 polí od startu). Vytvoří se uzavřený okruh.':mode.type==='lake'?'Vyber vzdálený bod na stejném jezeře. Loď se vrátí na start.':mode.type==='expedition'?'Vyber cíl expedice. Skupina se vrátí na start.':'Vyber konec. ESC výběr zruší.')):k==='build'?d.name+': vyber místo na mapě.':terrains[k]?.name+': klikni na mapu.';
+ $('hint').textContent=k==='inspect'?'Klikni na mapu pro detail místa.':k==='delete'?'Vyber vlastní budovu, silnici, lanovku nebo trasu k odstranění.':(k==='route'||k==='road'||k==='lift')?(start===null?d.name+(k==='lift'?': vyber dolní stanici.':mode.type==='bike'?': vyber start okruhu u půjčovny.':mode.type==='lake'?': vyber nástup na vodě u břehu.':mode.type==='expedition'?': vyber nástup u základny.':mode.type==='zipline'||mode.type==='downhill'?': vyber horní start.':': vyber začátek.'):(k==='lift'?'Vyber horní stanici. ESC zruší.':mode.type==='bike'?'Vyber vzdálený bod (4–23 polí od startu). Vytvoří se uzavřený okruh.':mode.type==='lake'?'Vyber vzdálený bod na stejném jezeře. Loď se vrátí na start.':mode.type==='expedition'?'Vyber cíl expedice. Skupina se vrátí na start.':mode.type==='zipline'?'Vyber dolní konec, 5–30 polí od startu.':mode.type==='downhill'?'Vyber dolní konec na suchém svahu.':'Vyber konec. ESC výběr zruší.')):k==='build'?d.name+': vyber místo na mapě.':terrains[k]?.name+': klikni na mapu.';
  $('map').style.cursor=k==='inspect'?'grab':'crosshair';
 }
 function setMode(m){if(renderer.followId!==null)exitFPS();mode=m;renderer.previewType=m.kind==='road'?'road':m.type;start=null;renderer.start=null;renderer.preview=[];selected=null;$('detail').hidden=true;$('inspect').classList.toggle('active',m.kind==='inspect');$('remove').classList.toggle('active',m.kind==='delete');drawTools();hint();}
-$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('tabs').querySelectorAll('button').forEach(q=>q.classList.toggle('active',q===b));setMode({kind:'inspect'});});
+$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;if(tab==='management'&&me()?.management?.incident?.status==='open')managementSection='incidents';$('tabs').querySelectorAll('button').forEach(q=>q.classList.toggle('active',q===b));setMode({kind:'inspect'});});
 $('inspect').onclick=()=>setMode({kind:'inspect'});$('remove').onclick=()=>setMode({kind:'delete'});
 $('collapse').onclick=()=>{const p=$('panelBody');p.hidden=!p.hidden;$('collapse').textContent=p.hidden?'+':'−';if(innerWidth<=640){document.querySelector('.map-bottom').style.bottom=p.hidden?'48px':'42%';}}
 function shuttleDetail(b){
@@ -281,16 +320,18 @@ function shuttleDetail(b){
  }
  if(b.type==='depot'){
   const bus=(state.shuttles||[]).find(q=>q.depot===b.id),waiting=state.tourists.filter(t=>t.phase==='waiting'&&t.plan.depot===b.id).length;
-  return '<br>'+SHUTTLE_LABELS[bus?.phase||'idle']+'<br>Kapacita: '+(bus?.passengers.length||0)+'/'+SHUTTLE_CAPACITY+' osob a lodí<br>Čeká: '+waiting+' · Jízd: '+(bus?.trips||0)+'<br>Svoz: '+SHUTTLE_FEE+' Kč/os. · jízda '+SHUTTLE_COST+' Kč';
+  return '<br>'+SHUTTLE_LABELS[bus?.phase||'idle']+'<br>Kapacita: '+(bus?.passengers.length||0)+'/'+SHUTTLE_CAPACITY+' osob<br>Dosah od parkoviště: '+decimal(ACCESS.depotParking)+' p.<br>Čeká: '+waiting+' · Jízd: '+(bus?.trips||0)+'<br>Svoz: '+SHUTTLE_FEE+' Kč/os. · jízda '+SHUTTLE_COST+' Kč';
  }
- if(b.type==='pickup'){const waiting=state.tourists.filter(t=>t.phase==='waiting'&&t.plan.pickup===b.id).length,bus=(state.shuttles||[]).find(q=>q.pickup===b.id);return '<br>Čeká vodáků: '+waiting+'<br>'+(bus?SHUTTLE_LABELS[bus.phase]:'Čeká na minibus');}
+ if(b.type==='pickup'){const waiting=state.tourists.filter(t=>t.phase==='waiting'&&t.plan.pickup===b.id).length,bus=(state.shuttles||[]).find(q=>q.pickup===b.id);return '<br>Dosah od cíle: '+decimal(ACCESS.pickupFinish)+' p.<br>Čeká turistů: '+waiting+'<br>'+(bus?SHUTTLE_LABELS[bus.phase]:'Čeká na minibus');}
  return '';
 }
 function detail(i){
- let h=state.heights[i],wet=flow(state).wet.has(i),b=state.buildings.find(b=>b.i===i),rs=state.routes.filter(r=>r.path.includes(i)||(b&&b.owner===r.owner&&b.type===rentalType(r.type)&&dist(b.i,r.type==='ski'?r.path.at(-1):r.path[0])<=4.2)),road=roadNetwork(state).has(i),lift=state.lifts.find(l=>l.bottom===i||l.top===i);
+ const h=state.heights[i],water=flow(state),wet=water.wet.has(i),b=state.buildings.find(b=>b.i===i),graph=roadNetwork(state),road=graph.has(i),lift=state.lifts.find(l=>l.bottom===i||l.top===i);
+ const rs=state.routes.filter(r=>r.path.includes(i)||(b&&rentalServesRoute(state,r,b,water))||
+  ((b&&['parking','depot','pickup'].includes(b.type)||lift)&&tripOptions(state,r,water,graph).some(o=>b&&(o.parking===b.id||o.depot===b.id||o.pickup===b.id)||lift&&o.lift===lift.id)));
  $('detail').hidden=false;
  const land=lift?(lift.bottom===i?'⇧ Dolní stanice lanovky':'⇧ Horní stanice lanovky'):road?'▰ Silnice'+(wet?' / most':''):snowy(state,i)?'❄ Sníh a mráz':wet?'≈ Řeka / jezero':'▲ Horská krajina';
- $('detail').innerHTML='<button aria-label="Zavřít">×</button><h3>'+land+'</h3><p>Výška: <b>'+Math.round(250+h*110)+' m n. m.</b><br>Souřadnice: '+coords(i).map(x=>x+1).join(' / ')+'</p>'+(b?'<p><b>'+TYPES[b.type].name+'</b><br>'+escape(state.players.find(q=>q.id===b.owner)?.name||'')+(b.type==='parking'?'<br>Rezervováno: '+parkingUsed(state,b.id)+'/'+PARK_CAPACITY+'<br>'+(roadToParking(state,b)?'Připojeno k hlavní silnici':'Bez příjezdu od hlavní silnice'):'') +(MONUMENTS[b.type]?'<br>'+MONUMENTS[b.type].desc:'')+shuttleDetail(b)+'</p>'+rentalPricingHtml(b):'')+(lift?'<p><b>Lanovka</b><br>'+liftRiders(state,lift.id)+'/'+LIFT_CAPACITY+' cestujících · čeká '+liftQueue(state,lift.id)+'</p>':'')+rs.map(r=>{const st=routeStats(state,r);return '<div class="detail-attraction"><p><b>'+ROUTES[r.type].name+'</b><br>'+escape(state.players.find(q=>q.id===r.owner)?.name||'')+' · '+escape(st.reason)+'</p>'+ratingHtml(st,3)+'</div>';}).join('');
+ $('detail').innerHTML='<button aria-label="Zavřít">×</button><h3>'+land+'</h3><p>Výška: <b>'+Math.round(250+h*110)+' m n. m.</b><br>Souřadnice: '+coords(i).map(x=>x+1).join(' / ')+'</p>'+(b?'<p><b>'+TYPES[b.type].name+'</b><br>'+escape(state.players.find(q=>q.id===b.owner)?.name||'')+(b.type==='parking'?'<br>Rezervováno: '+parkingUsed(state,b.id)+'/'+PARK_CAPACITY+'<br>Dosah od zázemí: '+decimal(ACCESS.parkingRental)+' p.<br>'+(roadToParking(state,b)?'Připojeno k hlavní silnici':'Bez příjezdu od hlavní silnice'):'') +(MONUMENTS[b.type]?'<br>'+MONUMENTS[b.type].desc:'')+shuttleDetail(b)+'</p>'+rentalPricingHtml(b):'')+(lift?'<p><b>Lanovka</b><br>Obsluhované trasy: '+liftRoutes(state,lift.id,water,graph).length+'<br>Dosah pro sjezdovky a downhill: '+decimal(ACCESS.liftRoute)+' p.<br>'+liftRiders(state,lift.id)+'/'+LIFT_CAPACITY+' cestujících · čeká '+liftQueue(state,lift.id)+'</p>':'')+rs.map(r=>{const st=routeStats(state,r);return '<div class="detail-attraction"><p><b>'+ROUTES[r.type].name+'</b><br>'+escape(state.players.find(q=>q.id===r.owner)?.name||'')+' · '+escape(st.reason)+'</p>'+(st.active&&r.type==='zipline'?'<p><small>'+ziplineAccessHtml(st)+'</small></p>':'')+ratingHtml(st,3)+'</div>';}).join('');
  $('detail').querySelector('button').onclick=()=>{selected=null;$('detail').hidden=true};
 }
 function snap(i){
@@ -302,7 +343,7 @@ function snap(i){
  return closest;
 }
 let lastPreview={};
-function plannedPath(a,b){const key=[state.version,mode.kind,mode.type,a,b].join(':');if(lastPreview.key===key)return lastPreview.path;const path=mode.kind==='road'?roadPath(state,a,b):mode.kind==='lift'?liftPath(state,a,b):routePath(state,mode.type,a,b);lastPreview={key,path};return path;}
+function plannedPath(a,b){const key=[state.version,mode.kind,mode.type,a,b].join(':');if(lastPreview.key===key)return lastPreview.path;const path=mode.kind==='road'?roadPath(state,a,b):mode.kind==='lift'?liftPath(state,a,b):routePath(state,mode.type,a,b,me()?.id);lastPreview={key,path};return path;}
 async function clickMap(i){
  i=snap(i);
  if(!session||i===null||busy)return;
@@ -311,7 +352,7 @@ async function clickMap(i){
  else if(mode.kind==='route'||mode.kind==='road'||mode.kind==='lift'){
   if(start===null){if(mode.type==='lake'&&!lakeShore(state,i))return message('Zvol vodu těsně u břehu jezera.',true);start=i;renderer.start=i;hint();return;}
   if(i===start){start=null;renderer.start=null;renderer.preview=[];hint();return;}
-  const path=plannedPath(start,i);if(!path||path.length<(mode.kind==='road'?2:mode.kind==='lift'?4:3))return message(mode.type==='bike'?'Okruh zde nelze uzavřít. Vyber jiný bod na mírném terénu.':mode.type==='lake'?'Vyber vzdálenější bod na stejném nezamrzlém jezeře.':'Nelze propojit. Vyber jiný konec.',true);
+  const path=plannedPath(start,i);if(!path||path.length<(mode.kind==='road'?2:mode.kind==='lift'?4:3))return message(mode.type==='bike'?'Okruh zde nelze uzavřít. Vyber jiný bod na mírném terénu.':mode.type==='lake'?'Vyber vzdálenější bod na stejném nezamrzlém jezeře.':mode.type==='zipline'?'Lano musí vést nad terénem z vyššího bodu dolů (5–30 polí).':mode.type==='downhill'?'Vyber průjezdný svah shora dolů, 4–27 polí od startu.':'Nelze propojit. Vyber jiný konec.',true);
   if(await action({kind:mode.kind,i:start,end:i,type:mode.type})){message((mode.kind==='road'?'Silnice':mode.kind==='lift'?'Lanovka':mode.type==='bike'?'Cyklostezka':'Trasa')+' postavena · '+routeUnits(mode.type,path)+' polí');start=null;renderer.start=null;renderer.preview=[];hint();}
  }else if(await action({kind:mode.kind,i,radius})){message(mode.kind==='spring'?'Pramen vytvořen.':mode.kind==='delete'?'Odstraněno.':'Terén upraven.');}
 }
@@ -336,8 +377,8 @@ canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);if(!poi
 canvas.addEventListener('pointerleave',()=>{if(!gesture){renderer.hover=null;renderer.preview=[];if(start!==null)hint()}});
 canvas.addEventListener('wheel',e=>{e.preventDefault();if(renderer.followId!==null){renderer.fpsFov=Math.max(42,Math.min(90,renderer.fpsFov+e.deltaY*.035));return;}renderer.zoom=Math.max(.65,Math.min(5*geometry(state).N/N,renderer.zoom*Math.exp(-e.deltaY*.0012)))},{passive:false});
 $('rotateL').onclick=()=>renderer.yaw-=.30;$('rotateR').onclick=()=>renderer.yaw+=.30;$('zoomIn').onclick=()=>renderer.zoom=Math.min(5*geometry(state).N/N,renderer.zoom*1.25);$('zoomOut').onclick=()=>renderer.zoom=Math.max(.65,renderer.zoom/1.25);$('resetCam').onclick=()=>renderer.reset();
-const fpsNames={carIn:'Příjezd autem',walkToRental:'Cesta do půjčovny',walkToStart:'Cesta na start',walkToLift:'Cesta k lanovce',liftWaiting:'Čekání na lanovku',liftRide:'Jízda lanovkou',expeditionWaiting:'Čekání na průvodce',walkToPickup:'Cesta na svozovou zastávku',waiting:'Čekání na minibus',shuttle:'Jízda minibusem',lakeReturn:'Vrácení lodě',walkBack:'Návrat k autu',expeditionDeparture:'Čekání na odjezd',carOut:'Odjezd autem'};
-const activityNames={boat:'Splouvání řeky',lake:'Plavba po jezeře',bike:'Jízda na kole',ski:'Lyžování',expedition:'Vedená expedice'};
+const fpsNames={carIn:'Příjezd autem',walkToRental:'Cesta do půjčovny',walkToStart:'Cesta na start',walkToLift:'Cesta k lanovce',liftWaiting:'Čekání na lanovku',liftRide:'Jízda lanovkou',expeditionWaiting:'Čekání na průvodce',ziplineWaiting:'Čekání na zipline',walkToPickup:'Cesta na svozovou zastávku',waiting:'Čekání na minibus',shuttle:'Jízda minibusem',lakeReturn:'Vrácení lodě',walkBack:'Návrat k autu',expeditionDeparture:'Čekání na odjezd',carOut:'Odjezd autem'};
+const activityNames={boat:'Splouvání řeky',lake:'Plavba po jezeře',bike:'Jízda na kole',ski:'Lyžování',expedition:'Vedená expedice',zipline:'Jízda na zipline',downhill:'Downhill MTB'};
 function touristPhase(t){return t.phase==='activity'?(activityNames[t.type]||'Výlet'):fpsNames[t.phase]||'Na výletě';}
 function fpsTourists(){return [...state.tourists].sort((a,b)=>(b.owner===session?.you)-(a.owner===session?.you)||Number(b.phase==='activity')-Number(a.phase==='activity')||a.id-b.id);}
 let fpsOptionsStamp='';

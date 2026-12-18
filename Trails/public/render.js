@@ -1,4 +1,4 @@
-import {SPORT_EVENTS,sportEventType,geometry,MONUMENTS,N,coords,idx,inside,neighbors,flow,snowy,ROUTES,routeActive,publicRoad,roadNetwork,liftValid} from './world.js';
+import {SPORT_EVENTS,sportEventType,geometry,MONUMENTS,N,coords,idx,inside,neighbors,flow,snowy,ROUTES,routeActive,publicRoad,roadNetwork,liftValid,ziplineCableHeight,ziplineValid,ZIPLINE_CABLE_HEIGHT} from './world.js';
 import {MotionTimeline} from './motion.js';
 import {SUN,vertexShader,fragmentShader,shadowVertex,shadowFragment,skyVertex,skyFragment,isQuality,qualityPreset} from './graphics.js';
 
@@ -87,9 +87,9 @@ function stripPoint(s,path,n,side,offset,heightFn){
  if(heightFn)q[1]=Math.max(q[1],heightFn(path[p.i],path[p.j],p.f)+offset);
  return q;
 }
-function ribbon(m,s,path,width,color,offset,heightFn=null,center=0,from=0,to=path.length-1){
+function ribbon(m,s,path,width,color,offset,heightFn=null,center=0,from=0,to=path.length-1,conform=false){
  if(path.length<2||to<=from)return;
- const samples=Math.max(2,Math.ceil((to-from)*(m.settings?.ribbonSamples??12))),lanes=Math.max(1,Math.ceil(2*width/(m.settings?.ribbonLane??.16)));
+ const samples=Math.max(2,Math.ceil((to-from)*((m.settings?.ribbonSamples??12)+(conform?2:0)))),lanes=Math.max(1,Math.ceil(2*width/((m.settings?.ribbonLane??.16)*(conform?.8:1))));
  // Subdivide across the strip as well, so on sloping terrain the surface
  // conforms to the landscape instead of cutting through terrain triangles.
  const row=n=>Array.from({length:lanes+1},(_,j)=>stripPoint(s,path,n,center-width+2*width*j/lanes,offset,heightFn));
@@ -118,23 +118,114 @@ function waterY(s,water,i){return water.surface.get(i)??s.heights[i]+.10;}
 function parkingY(s,i){
  const [x,y,z]=point(s,i);const hs=[y];for(const u of [-.68,.68])for(const v of [-.64,.64])hs.push(heightAt(s,x+u,z+v));return Math.max(...hs)+.045;
 }
+const isRoadPad=(s,i)=>s.buildings.some(b=>b.i===i&&['parking','depot','pickup'].includes(b.type));
 export function deckY(s,water,i){
  const {GATE_Z,coords}=geometry(s);
  // Leave enough headroom for kayaks below the long classic lake crossing.
  const clearance=s.mapSeed===null&&coords(i)[1]===GATE_Z?.46:.20;
- return Math.max(s.heights[i]+.07,(water.surface.get(i)??-Infinity)+clearance,s.buildings.some(b=>b.i===i&&['parking','depot','pickup'].includes(b.type))?parkingY(s,i):-Infinity);
+ return Math.max(s.heights[i]+.07,(water.surface.get(i)??-Infinity)+clearance,isRoadPad(s,i)?parkingY(s,i):-Infinity);
 }
 const lerp=(a,b,t)=>a+(b-a)*t;
-function lineHeight(s,water,kind){return (a,b,t)=>lerp(kind==='water'?waterY(s,water,a):deckY(s,water,a),kind==='water'?waterY(s,water,b):deckY(s,water,b),t);}
+// A dry road is a conforming decal-like strip, not a flat deck stretched
+// between tile centers. Only water crossings and raised facility pads need
+// an engineered deck and a ramp to adjoining dry terrain.
+const ROAD_SHOULDER=.025,ROAD_SURFACE=.048,ROAD_MARKING=.071;
+const raisedRoadEnd=(s,water,i)=>water.wet.has(i)||isRoadPad(s,i);
+const roadAnchorHeight=(s,water,i)=>raisedRoadEnd(s,water,i)?deckY(s,water,i):s.heights[i];
+export function roadDeckHeight(s,water,a,b,t){
+ return raisedRoadEnd(s,water,a)||raisedRoadEnd(s,water,b)?lerp(roadAnchorHeight(s,water,a),roadAnchorHeight(s,water,b),t):-Infinity;
+}
+export function roadSurfaceHeight(s,water,a,b,t,x,z){
+ return Math.max(grounded(s,x,z,0)[1],roadDeckHeight(s,water,a,b,t))+ROAD_SURFACE;
+}
+// Fit a local surface tangent over the wheelbase and track width. Sampling
+// the rendered deck rather than the underlying riverbed keeps bridge traffic
+// level; sampling the ground on dry roads makes uphill/downhill cars lean.
+export const VEHICLE_DIMENSIONS=Object.freeze({
+ car:{wheelbase:.32,track:.268},van:{wheelbase:.44,track:.33},trailer:{wheelbase:.40,track:.36},bike:{wheelbase:.36,track:.055}
+});
+// Limit vehicle crossfall independently of the terrain-conforming road mesh.
+export const MAX_ROAD_BANK=.16;
+const limitGrade=v=>Math.max(-1.6,Math.min(1.6,v));
+function surfaceGrade(height,dimensions){
+ const {wheelbase,track}=dimensions,f=wheelbase/2,r=track/2;
+ const fl=height(f,-r),fr=height(f,r),bl=height(-f,-r),br=height(-f,r);
+ return {grade:limitGrade(((fl+fr)-(bl+br))/(2*wheelbase)),bank:limitGrade(((fr+br)-(fl+bl))/(2*track))};
+}
+export function roadVehiclePose(s,water,path,n,dimensions=VEHICLE_DIMENSIONS.car,heading=null){
+ const p=heading||smoothPathPose(path,n,s.size),{x,z,dx,dz,i,j,f}=p;
+ const y=roadSurfaceHeight(s,water,path[i],path[j],f,x,z);
+ if(path.length===1)return {x,y,z,dx,dz,grade:0,bank:0};
+ // Convert physical wheel offsets into the corresponding spline parameter.
+ // At ends smoothPathPose extrapolates horizontally but clamps its deck index.
+ const a=smoothPathPose(path,n-.05,s.size),b=smoothPathPose(path,n+.05,s.size);
+ const speed=Math.max(.35,Math.hypot(b.x-a.x,b.z-a.z)/.1);
+ const grade=surfaceGrade((forward,side)=>{
+  const q=smoothPathPose(path,n+forward/speed,s.size);
+  return roadSurfaceHeight(s,water,path[q.i],path[q.j],q.f,x+dx*forward+dz*side,z+dz*forward-dx*side);
+ },dimensions);
+ // Facility pads are level. Blend into their flat platform rather than
+ // snapping from the access-road grade when the bus or car stops.
+ let blend=1;
+ const start=path[0],end=path.at(-1);
+ if(isRoadPad(s,start))blend=Math.min(blend,clamp01(Math.max(0,n)*speed/.48));
+ if(isRoadPad(s,end))blend=Math.min(blend,clamp01(Math.max(0,path.length-1-n)*speed/.48));
+ return {x,y,z,dx,dz,grade:grade.grade*blend,bank:Math.max(-MAX_ROAD_BANK,Math.min(MAX_ROAD_BANK,grade.bank))*blend};
+}
+export function bicyclePose(s,path,n,downhill=false){
+ const {x,z,dx,dz}=smoothPathPose(path,n,s.size),height=(f,r)=>grounded(s,x+dx*f+dz*r,z+dz*f-dx*r,0)[1];
+ const {grade,bank}=surfaceGrade(height,VEHICLE_DIMENSIONS.bike);
+ // Bicycles stay mostly upright across the slope, unlike four-wheel vehicles.
+ return {x,y:height(0,0)+(downhill?.134:.144),z,dx,dz,grade,bank:bank*.30};
+}
+// Existing low-poly models are built flat. Rotate their whole mesh about the
+// ground contact point, preserving wheels, chassis, driver, trailer cargo,
+// and all details as one rigid body. Flat paths leave vertices unchanged.
+export function gradeVehicleMesh(m,pose,draw){
+ const start=m.v.length;draw();
+ const {x,y,z,dx,dz,grade=0,bank=0}=pose;
+ if(Math.abs(grade)+Math.abs(bank)<1e-8)return;
+ const forward=norm([dx,grade,dz]),up=norm(cross(forward,[dz,bank,-dx])),right=norm(cross(up,forward));
+ for(let k=start;k<m.v.length;k+=6){
+  const wx=m.v[k]-x,wy=m.v[k+1]-y,wz=m.v[k+2]-z;
+  const r=wx*dz-wz*dx,f=wx*dx+wz*dz;
+  m.v[k]=x+right[0]*r+up[0]*wy+forward[0]*f;
+  m.v[k+1]=y+right[1]*r+up[1]*wy+forward[1]*f;
+  m.v[k+2]=z+right[2]*r+up[2]*wy+forward[2]*f;
+ }
+}
+function walkSurfaceHeight(s,water,roads,a,b,t,x,z){
+ const raised=k=>water.wet.has(k)||isRoadPad(s,k);
+ const h=k=>roads?.has(k)||isRoadPad(s,k)?roadAnchorHeight(s,water,k):water.wet.has(k)?waterY(s,water,k):s.heights[k];
+ return Math.max(heightAt(s,x,z),raised(a)||raised(b)?lerp(h(a),h(b),t):-Infinity)+.05;
+}
+function lineHeight(s,water,kind){
+ if(kind==='water')return (a,b,t)=>lerp(waterY(s,water,a),waterY(s,water,b),t);
+ // Cache endpoints of the current segment; all the ribbon's lane samples
+ // share that pair even when the terrain height differs across the width.
+ let from,to,ya,yb,raised;
+ return (a,b,t)=>{
+  if(a!==from||b!==to){from=a;to=b;raised=raisedRoadEnd(s,water,a)||raisedRoadEnd(s,water,b);if(raised){ya=roadAnchorHeight(s,water,a);yb=roadAnchorHeight(s,water,b);}}
+  return raised?lerp(ya,yb,t):-Infinity;
+ };
+}
 function drawRoad(m,s,path,water,main=false){
- const h=lineHeight(s,water,'road'),width=main?.43:.32;
- ribbon(m,s,path,width+.045,hex('#b5ad99'),.035,h);
- ribbon(m,s,path,width,hex('#4a5355'),.065,h);
+ const h=lineHeight(s,water,'road'),width=main?.43:.32,outer=width+.045,end=path.length-1;
+ // Close the visible shoulder edge against the landscape; over water make
+ // a shallow solid bridge slab instead of an exposed floating ribbon.
+ for(const side of [-1,1]){
+  const edge=n=>stripPoint(s,path,n,side*outer,ROAD_SHOULDER,h);
+  const base=q=>[q[0],Math.max(heightAt(s,q[0],q[2])-.012,q[1]-.12),q[2]];
+  let a=edge(0);const samples=(m.settings?.ribbonSamples??12)+2;
+  for(let k=1;k<=end*samples;k++){const b=edge(k/samples);m.quad(a,b,base(b),base(a),hex('#8c897e'),false);a=b;}
+ }
+ ribbon(m,s,path,outer,hex('#b5ad99'),ROAD_SHOULDER,h,0,0,end,true);
+ ribbon(m,s,path,width,hex('#4a5355'),ROAD_SURFACE,h,0,0,end,true);
  // Thin continuous white edges and dashes spaced by real curve length.
- if(main){for(const side of [-1,1])ribbon(m,s,path,.014,hex('#f3eee1'),.085,h,side*(width-.04));}
+ if(main){for(const side of [-1,1])ribbon(m,s,path,.014,hex('#f3eee1'),ROAD_MARKING,h,side*(width-.04),0,end,true);}
  const table=pathLengths(path,s.size),step=main?1.8:2.1,dash=main?.66:.52;
  for(let d=.4;d<table.total-.15;d+=step){
-  ribbon(m,s,path,main?.019:.015,hex('#e7d9a8'),.092,h,0,paramAt(table,d),paramAt(table,Math.min(table.total,d+dash)));
+  ribbon(m,s,path,main?.019:.015,hex('#e7d9a8'),ROAD_MARKING+.005,h,0,paramAt(table,d),paramAt(table,Math.min(table.total,d+dash)),true);
  }
  for(let k=1;k<path.length;k++)if(water.wet.has(path[k])){
   const longBridge=main&&s.mapSeed===null&&(water.wet.has(path[k-1])||water.wet.has(path[k+1]));
@@ -176,7 +267,7 @@ function drawBikeTrail(m,s,path,active){
  }
  m.box(x,y+.627,z+.033,.15,.025,.018,paint);
 }
-function cyclist(m,x,y,z,dx,dz,c,t){
+function cyclist(m,x,y,z,dx,dz,c,t,rider=true,downhill=false){
  const dark=hex('#344849'),metal=hex('#c3cdd0'),skin=hex('#f2d2b1'),block=vehicleBlock(m,x,y,z,dx,dz);
  const pos=(u,h,f)=>[x+dz*u+dx*f,y+h,z-dx*u+dz*f];
  const rim=(f,R,r,col)=>{
@@ -196,12 +287,13 @@ function cyclist(m,x,y,z,dx,dz,c,t){
  const rear=pos(0,.12,-.18),front=pos(0,.12,.18),pedal=pos(0,.11,0),seat=pos(0,.31,-.085),handle=pos(0,.32,.14);
  for(const [a,b] of [[rear,seat],[rear,pedal],[pedal,seat],[pedal,handle],[seat,handle],[handle,front]])bar(a,b,.016,c);
  block(0,.31,-.082,.085,.033,.08,dark);block(0,.34,.15,.19,.025,.03,metal);
+ if(!rider)return;
  // Lean forward on the frame; alternate two pedaling legs.
  block(0,.34,-.03,.15,.17,.13,c);
  m.cone(x+dx*.045,y+.51,z+dz*.045,.075,.09,skin,6,.05);
  m.cone(x+dx*.045,y+.575,z+dz*.045,.083,.045,c,6,.055);
  for(const side of [-1,1]){
-  const a=t*.013+(side===1?Math.PI:0),foot=pos(side*.06,.135+.046*Math.sin(a),.045*Math.cos(a)),hip=pos(side*.06,.35,-.065),knee=pos(side*.07,.25,.07+.025*Math.cos(a));
+  const a=(downhill?0:t*.013)+(side===1?Math.PI:0),foot=pos(side*.06,.135+.046*Math.sin(a),.045*Math.cos(a)),hip=pos(side*.06,.35,-.065),knee=pos(side*.07,.25,.07+.025*Math.cos(a));
   bar(hip,knee,.025,dark);bar(knee,foot,.022,dark);bar(pos(side*.063,.46,.015),pos(side*.085,.35,.15),.023,skin);
  }
 }
@@ -271,7 +363,9 @@ function boatTrailer(m,x,y,z,dx,dz,loaded,team){
 // The moving blade enters the water on alternating sides, with the opposite
 // blade recovering overhead. The same shaft drives both of the seated arms.
 export function paddlePose(t){
- const phase=t*Math.PI*2/1450,roll=.78*Math.sin(phase),yaw=.57*Math.cos(phase);
+ // The low blade must travel from the bow toward the stern while
+ // submerged. The upper blade performs the opposite, forward recovery.
+ const phase=t*Math.PI*2/1450,roll=.78*Math.sin(phase),yaw=-.70*Math.cos(phase);
  const axis=[Math.cos(roll)*Math.cos(yaw),Math.sin(roll),Math.cos(roll)*Math.sin(yaw)];
  const center=[0,.18+.016*Math.cos(phase*2),.075];
  const at=(d)=>center.map((v,k)=>v+axis[k]*d);
@@ -348,7 +442,7 @@ function building(m,s,b){
  if(b.type==='depot'||b.type==='pickup'){shuttlePad(m,s,b);return;}
  const [x,y,z]=point(s,b.i,.04),team=hex(s.players.find(p=>p.id===b.owner)?.color||'#f5ba66');
  const wood=hex('#9d7856'),dark=hex('#3b4844'),glass=hex('#8dc1cb'),snow=snowy(s,b.i);
- const base=hex('#eee0c3'),roofColors={office:'#b45f45',boat:'#317d8b',bike:'#c88e42',ski:'#4a6478',lodge:'#965d50',expedition:'#64805a'};
+ const base=hex('#eee0c3'),roofColors={office:'#b45f45',boat:'#317d8b',bike:'#c88e42',ski:'#4a6478',lodge:'#965d50',expedition:'#64805a',zipline:'#bd7945'};
  const r=hex(roofColors[b.type]),w=b.type==='lodge'?1.48:b.type==='office'?1.22:1.04,h=b.type==='lodge'?1.15:.8,d=b.type==='lodge'?1.16:.86;
  disc(m,s,x,z,.79,hex('#b4b299'),.04,8);
  m.box(x,y-.05,z,w+.06,.21,d+.06,hex('#8d9181'));m.box(x,y+.13,z,w,h,d,base);
@@ -373,6 +467,10 @@ function building(m,s,b){
   m.box(x,y+.13,z+.54,.50,.30,.15,wood);m.box(x,y+.41,z+.58,.46,.25,.06,team);
   m.box(x+.65,y+.06,z+.45,.055,1.14,.055,dark);m.tri([x+.65,y+1.17,z+.45],[x+.65,y+.83,z+.45],[x+1.00,y+1.00,z+.45],hex('#f6d575'),false);
   for(let k=0;k<2;k++)m.box(x-.67,y+.12,z-.19+k*.30,.23,.31,.22,k?hex('#daad72'):hex('#829b6f'));
+ }
+ if(b.type==='zipline'){
+  m.box(x,y+.10,z+.61,.72,.14,.29,dark);
+  for(const off of [-.24,0,.24]){m.box(x+off,y+.24,z+.59,.04,.55,.035,wood);m.box(x+off,y+.54,z+.62,.14,.14,.06,hex('#f6ca6a'));}
  }
  if(b.type==='office'){m.box(x,y+.8,z+.47,.53,.23,.04,team);}
  if(b.type==='bike'){m.box(x-.76,y+.1,z,.13,.35,.67,hex('#596a63'));m.box(x-.73,y+.32,z,.17,.035,.71,team);}
@@ -410,6 +508,54 @@ function beam(m,a,b,w,col){
  const p=(c,k,j)=>c.map((x,i)=>x+(u[i]*k+v[i]*j)*w*.5),aa=[p(a,-1,-1),p(a,1,-1),p(a,1,1),p(a,-1,1)],bb=[p(b,-1,-1),p(b,1,-1),p(b,1,1),p(b,-1,1)];
  for(let k=0;k<4;k++)m.quad(aa[k],aa[(k+1)%4],bb[(k+1)%4],bb[k],col,false);
 }
+export function ziplinePose(s,path,progress){
+ const a=point(s,path[0]),b=point(s,path.at(-1)),f=clamp01(progress/Math.max(1,path.length-1)),d=Math.hypot(b[0]-a[0],b[2]-a[2])||1;
+ return {x:lerp(a[0],b[0],f),z:lerp(a[2],b[2],f),y:ziplineCableHeight(s,path[0],path.at(-1),f),dx:(b[0]-a[0])/d,dz:(b[2]-a[2])/d};
+}
+function drawZipline(m,s,path,color,valid=true,preview=false){
+ const metal=hex('#5a6265'),wood=hex('#9d7951'),deck=hex('#d3b288');
+ if(valid){
+  let a=ziplinePose(s,path,0),samples=Math.max(16,path.length*4);
+  for(let k=1;k<=samples;k++){const b=ziplinePose(s,path,(path.length-1)*k/samples);beam(m,[a.x,a.y,a.z],[b.x,b.y,b.z],preview?.07:.038,preview?color:hex('#4d565a'));a=b;}
+ }
+ if(preview)return;
+ for(const n of [0,path.length-1]){
+  const p=ziplinePose(s,path,n),base=s.heights[path[n===0?0:path.length-1]];
+  const block=vehicleBlock(m,p.x,base,p.z,p.dx,p.dz);
+  block(0,.68,0,.86,.12,.92,deck);
+  for(const side of [-1,1])for(const forward of [-1,1])block(side*.36,.02,forward*.35,.09,.67,.09,wood);
+  for(const side of [-1,1]){
+   block(side*.30,.80,0,.09,ZIPLINE_CABLE_HEIGHT-.80,.09,metal);
+   block(side*.41,.80,0,.055,.32,.80,wood);
+  }
+  block(0,ZIPLINE_CABLE_HEIGHT-.045,0,.70,.09,.10,metal);
+  block(0,ZIPLINE_CABLE_HEIGHT+.055,0,.31,.18,.09,color);
+  for(let k=0;k<4;k++)block(0,k*.17+.015,-.57-k*.14,.53,.14,.20,deck);
+ }
+}
+function ziplineRider(m,p,color){
+ const {x,y,z,dx,dz}=p,metal=hex('#454f51'),skin=hex('#f1cfad'),harness=hex('#f1c754'),pt=(u,v,w)=>[x+dz*u+dx*w,y+v,z-dx*u+dz*w];
+ beam(m,pt(0,0,-.045),pt(0,-.46,0),.035,metal);
+ const block=vehicleBlock(m,x,y-.69,z,dx,dz);
+ block(0,.18,0,.14,.24,.14,color);block(0,.17,0,.17,.055,.15,harness);
+ m.cone(x,y-.27,z,.078,.09,skin,6,.052);m.cone(x,y-.185,z,.082,.045,harness,6,.054);
+ for(const side of [-1,1]){
+  beam(m,pt(side*.068,-.32,0),pt(side*.105,-.18,.05),.038,color);
+  beam(m,pt(side*.105,-.18,.05),pt(side*.03,-.095,0),.026,skin);
+  beam(m,pt(side*.04,-.48,0),pt(side*.08,-.57,.14),.045,metal);
+  beam(m,pt(side*.08,-.57,.14),pt(side*.075,-.73,.16),.037,metal);
+ }
+}
+function drawDownhill(m,s,path,active){
+ ribbon(m,s,path,.25,hex('#93755b'),.085);
+ ribbon(m,s,path,.17,hex(active?'#ca875e':'#ac9b8a'),.125);
+ // Trail blaze stakes and small downhill arrows distinguish MTB singletrack.
+ for(let k=1;k<path.length-1;k+=3){
+  const p=smoothPathPose(path,k,s.size),x=p.x+p.dz*.32,z=p.z-p.dx*.32,y=heightAt(s,x,z)+.06;
+  m.box(x,y,z,.041,.44,.041,hex('#544b3e'));
+  m.box(x,y+.31,z,.15,.12,.055,hex('#dc8554'));
+ }
+}
 export function liftProfile(s,lift){
  const a=point(s,lift.bottom),b=point(s,lift.top),len=Math.hypot(b[0]-a[0],b[2]-a[2]),dx=(b[0]-a[0])/len,dz=(b[2]-a[2])/len,count=Math.max(1,Math.ceil(len/3.6)),supports=[];
  for(let k=0;k<=count;k++){const f=k/count,x=lerp(a[0],b[0],f),z=lerp(a[2],b[2],f),ground=heightAt(s,x,z);supports.push({x,z,ground,y:ground+(k===0||k===count?1.65:2.15)});}
@@ -444,10 +590,12 @@ function drawLift(m,s,l,profile){
   for(let k=1;k<=samples;k++){const b=liftPose(profile,k/samples,side);beam(m,a,b,.026,cable);a=b;}
  }
 }
-function gondola(m,profile,f,side,color,occupied){
+function gondola(m,profile,f,side,color,occupied,withBike=false){
  const [x,y,z]=liftPose(profile,f,side);m.box(x,y-.24,z,.038,.24,.038,hex('#5c7177'));
  m.box(x,y-.52,z,.29,.12,.29,color);m.box(x,y-.41,z,.265,.16,.265,hex(occupied?'#82afbf':'#b0c8cc'));m.box(x,y-.25,z,.29,.045,.29,color);
  if(occupied)m.box(x,y-.55,z,.31,.035,.28,hex('#384e55'));
+ if(withBike){const dx=profile.dx,dz=profile.dz;beam(m,[x,y-.4,z],[x+dz*.28,y-.4,z-dx*.28],.036,hex('#53646a'));cyclist(m,x+dz*.28,y-.63,z-dx*.28,dx,dz,hex('#e9a461'),0,false);}
+
 }
 function lakeTriangle(m,triPoints,y,frozen=false){
  const poly=[];
@@ -563,10 +711,8 @@ export function scene(s,quality='high'){
  }
  drawRoad(m,s,publicRoad(),water,true);
  for(const road of s.roads||[])drawRoad(m,s,road.path,water);
- for(const b of s.buildings.filter(b=>['parking','depot','pickup'].includes(b.type))){
-  const [x,z]=coords(b.i),adj=[...roads.keys()].filter(j=>{const [u,v]=coords(j);return Math.hypot(x-u,z-v)<=1.42;});
-  for(const j of adj)ribbon(m,s,[j,b.i],.23,hex('#687475'),.05,lineHeight(s,water,'road'));
- }
+ // Facility access remains in the transport graph; no automatic paved
+ // driveway strips are drawn for parking, depots or pickup stops.
  for(const r of s.routes){const active=routeActive(s,r,water);let c=hex(ROUTES[r.type].color);if(!active)c=mix(c,hex('#847e76'),.62);
   const routeHeight=(r.type==='boat'||r.type==='lake')&&active?lineHeight(s,water,'water'):null;
   if(r.type==='boat'){if(active)ribbon(m.routeOverlay,s,r.path,.068,c,.09,routeHeight);}
@@ -582,6 +728,8 @@ export function scene(s,quality='high'){
    for(let k=2;k<r.path.length-1;k+=3){const p=smoothPathPose(r.path,k,s.size),side=(k%2?1:-1)*.25,x=p.x+p.dz*side,z=p.z-p.dx*side,y=heightAt(s,x,z)+.12;
     m.box(x,y,z,.035,.43,.035,hex('#485e64'));m.box(x+.075,y+.32,z,.15,.13,.035,k%2?hex('#c96d58'):hex('#548fbe'));}
   }else if(r.type==='bike')drawBikeTrail(m,s,r.path,active);
+  else if(r.type==='downhill')drawDownhill(m,s,r.path,active);
+  else if(r.type==='zipline')drawZipline(m,s,r.path,c,ziplineValid(s,r.path,water));
   else if(r.type==='expedition'){
    // Route markers, not a paved public hiking trail.
    for(let k=0;k<r.path.length-1;k++){
@@ -593,7 +741,7 @@ export function scene(s,quality='high'){
    m.box(x,y,z,.09,.92,.09,hex('#564b3b'));m.tri([x,y+.91,z],[x,y+.55,z],[x+.44,y+.73,z],c,false);
   }
 
-  for(const end of new Set(r.type==='bike'||r.type==='lake'?[]:[r.path[0],r.path.at(-1)])){let [x,y,z]=point(s,end);if(r.type==='boat'&&active)y=waterY(s,water,end);m.box(x,y+.13,z,.045,.58,.045,hex('#574f42'));m.box(x+.10,y+.52,z,.23,.15,.045,c);}
+  for(const end of new Set(r.type==='bike'||r.type==='lake'||r.type==='zipline'?[]:[r.path[0],r.path.at(-1)])){let [x,y,z]=point(s,end);if(r.type==='boat'&&active)y=waterY(s,water,end);m.box(x,y+.13,z,.045,.58,.045,hex('#574f42'));m.box(x+.10,y+.52,z,.23,.15,.045,c);}
  }
  const buildingClearance=new Set([...occupied].flatMap(i=>[i,...neighbors(i)]));
  for(let z=1;z<N-1;z++)for(let x=1;x<N-1;x++){
@@ -646,13 +794,12 @@ function eventMarker(m,s,water,e,r){
 // including stationary loading and the animated turnaround.
 export function shuttlePose(s,water,roads,bus){
  const {coords,mid}=geometry(s),path=bus.path,n=Math.min(path.length-1,bus.progress);
-   function sample(progress){
+   function sample(progress,dimensions){
     const pose=smoothPathPose(path,progress,s.size),{i,j,f}=pose;let {x,z,dx,dz}=pose;
     if(path.length===1){const cell=path[0],[xx,zz]=coords(cell),adj=[...(roads?.keys()||[])].find(q=>{const [cx,cz]=coords(q);return Math.hypot(cx-xx,cz-zz)<=1.42;});if(adj!==undefined){const [cx,cz]=coords(adj);const len=Math.hypot(cx-xx,cz-zz)||1;dx=(cx-xx)/len;dz=(cz-zz)/len;x=xx-mid+dx*Math.min(0,progress);z=zz-mid+dz*Math.min(0,progress);}}
-    const y=Math.max(heightAt(s,x,z)+.11,lerp(deckY(s,water,path[i]),deckY(s,water,path[j]),f)+.065);
-    return {x,y,z,dx,dz};
+    return roadVehiclePose(s,water,path,progress,dimensions,{x,z,dx,dz,i,j,f});
    }
-   const van=sample(n),trailer=sample(n-.73);
+   const van=sample(n,VEHICLE_DIMENSIONS.van),trailer=sample(n-.73,VEHICLE_DIMENSIONS.trailer);
    if(bus.phase==='turning'&&bus.turnPath?.length>1){
     const next=smoothPathPose(bus.turnPath,0,s.size),a=Math.atan2(van.dx,van.dz),b=Math.atan2(next.dx,next.dz);
     let delta=(b-a+Math.PI*3)%(Math.PI*2)-Math.PI;
@@ -665,8 +812,15 @@ export function shuttlePose(s,water,roads,bus){
     // it during the stylized turnaround before continuing on the next road.
     trailer.x=van.x-van.dx*.73+tailOffsetX*(1-u);trailer.z=van.z-van.dz*.73+tailOffsetZ*(1-u);
     trailer.dx=Math.sin(tailA+tailDelta*u);trailer.dz=Math.cos(tailA+tailDelta*u);
-    const yy=Math.max(heightAt(s,trailer.x,trailer.z)+.11,deckY(s,water,bus.turnPath[0])+.065);
-    trailer.y=lerp(oldTrailerY,yy,u);
+    const yy=roadSurfaceHeight(s,water,bus.turnPath[0],bus.turnPath[0],0,trailer.x,trailer.z);
+    const nextTrailer=roadVehiclePose(s,water,bus.turnPath,-.73,VEHICLE_DIMENSIONS.trailer);
+    trailer.y=lerp(oldTrailerY,nextTrailer.y,u);
+    if(u>0&&u<1)trailer.y+=Math.max(0,yy-trailer.y)*Math.sin(u*Math.PI);
+    trailer.grade=lerp(trailer.grade,nextTrailer.grade,u);
+    trailer.bank=lerp(trailer.bank,nextTrailer.bank,u);
+    const nextVan=roadVehiclePose(s,water,bus.turnPath,0,VEHICLE_DIMENSIONS.van);
+    van.y=lerp(van.y,nextVan.y,u);
+    van.grade=lerp(van.grade,nextVan.grade,u);van.bank=lerp(van.bank,nextVan.bank,u);
    }
  return {van,trailer};
 }
@@ -682,7 +836,7 @@ export function touristEyePose(s,water,roads,lifts,tourist,visual){
   const bus=visual.shuttles.find(b=>b.passengers.includes(tourist.id));
   if(bus?.path?.length){
    const {van}=shuttlePose(s,water,roads,bus);
-   return {x:van.x,y:van.y+.31,z:van.z,dx:van.dx,dz:van.dz};
+   return {x:van.x,y:van.y+.31,z:van.z,dx:van.dx,dz:van.dz,grade:van.grade};
   }
  }
  if(phase==='liftRide'){
@@ -690,15 +844,15 @@ export function touristEyePose(s,water,roads,lifts,tourist,visual){
   if(profile){const [x,y,z]=liftPose(profile,n/Math.max(1,path.length-1),.22);return {x,y:y-.32,z,dx:profile.dx,dz:profile.dz};}
  }
  if(road){
-  y=Math.max(heightAt(s,x,z)+.11,lerp(deckY(s,water,path[i]),deckY(s,water,path[j]),f)+.065);
-  eyeHeight=.24;
+  const v=roadVehiclePose(s,water,path,n,VEHICLE_DIMENSIONS.car,p);
+  return {x:v.x,y:v.y+.24,z:v.z,dx:v.dx,dz:v.dz,grade:v.grade};
  }else if(phase==='expeditionDeparture'){
   const parking=s.buildings.find(b=>b.id===tourist.parking);
   if(parking){const [px,,pz]=point(s,parking.i),slot=tourist.slot??0;x=px+(slot%2?.245:-.245);z=pz+(slot>=2?.29:-.29);y=parkingY(s,parking.i)+.05;eyeHeight=.24;}
  }else if(phase==='liftWaiting'){
   const q=visual.tourists.filter(t=>t.phase==='liftWaiting'&&t.plan.lift===tourist.plan.lift).sort((a,b)=>a.id-b.id),k=q.findIndex(t=>t.id===tourist.id);
   x=x-.45+(k%4)*.23;z=z+.41+Math.floor(k/4)*.21;y=heightAt(s,x,z)+.04;
- }else if(phase==='expeditionWaiting'){
+ }else if(phase==='expeditionWaiting'||phase==='ziplineWaiting'){
   const q=visual.tourists.filter(t=>t.phase===phase&&t.path[0]===path[0]).sort((a,b)=>a.id-b.id),k=q.findIndex(t=>t.id===tourist.id);
   [x,y,z]=grounded(s,x-.38+(k%4)*.24,z+.30+Math.floor(k/4)*.23,.04);
  }else if(phase==='waiting'){
@@ -711,13 +865,14 @@ export function touristEyePose(s,water,roads,lifts,tourist,visual){
   [x,y,z]=grounded(s,pose.x+pose.dz*side,pose.z-pose.dx*side,.05);dx=pose.dx;dz=pose.dz;
  }else if(phase==='activity'&&['boat','lake'].includes(tourist.type)){
   y=Math.max(heightAt(s,x,z)+.12,lerp(waterY(s,water,path[i]),waterY(s,water,path[j]),f)+.035);eyeHeight=.23;
- }else if(phase==='activity'&&tourist.type==='bike'){
-  y=heightAt(s,x,z)+.16;eyeHeight=.56;
+ }else if(phase==='activity'&&tourist.type==='zipline'){
+  const p=ziplinePose(s,path,n);return {...p,y:p.y-.26};
+ }else if(phase==='activity'&&['bike','downhill'].includes(tourist.type)){
+  const v=bicyclePose(s,path,n,tourist.type==='downhill');return {x:v.x,y:v.y+.56,z:v.z,dx:v.dx,dz:v.dz,grade:v.grade};
  }else{
   const exiting=phase==='walkBack'&&tourist.shuttleExit&&n<1;
   if(exiting){x+=tourist.shuttleExit[0]*(1-n);z+=tourist.shuttleExit[1]*(1-n);}
-  const h=k=>Math.max(s.heights[k]+.05,roads?.has(k)?deckY(s,water,k)+.08:-Infinity,water.wet.has(k)?waterY(s,water,k)+.04:-Infinity);
-  y=Math.max(heightAt(s,x,z)+.05,lerp(h(path[i]),h(path[j]),f));
+  y=walkSurfaceHeight(s,water,roads,path[i],path[j],f,x,z);
   if(exiting)y=Math.max(y,lerp(parkingY(s,path[0])+.05,y,n));
   // Rentals are solid low-poly buildings, without modeled interiors. Keep
   // the visitor just outside their footprint when entering/leaving.
@@ -759,7 +914,7 @@ export class Renderer{
   this.skyProgram=this.makeProgram(skyVertex,skyFragment);this.skyPos=gl.getAttribLocation(this.skyProgram,'p');this.skyUn={};
   for(const k of ['eye','right','up','sun','scale'])this.skyUn[k]=gl.getUniformLocation(this.skyProgram,k);
   this.skyBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.skyBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
-  this.yaw=.43;this.pitch=.83;this.zoom=1;this.target=[0,5,0];this.hover=null;this.start=null;this.preview=[];this.state=null;this.len=0;this.lastDyn=0;this.motion=new MotionTimeline();this.followId=null;this.fpsView=null;this.fpsYaw=0;this.fpsPitch=-.055;this.fpsFov=68;this.fpsHeading=null;this.fpsFrame=null;
+  this.yaw=.43;this.pitch=.83;this.zoom=1;this.target=[0,5,0];this.hover=null;this.start=null;this.preview=[];this.state=null;this.len=0;this.lastDyn=0;this.motion=new MotionTimeline();this.followId=null;this.fpsView=null;this.fpsYaw=0;this.fpsPitch=-.055;this.fpsFov=68;this.fpsHeading=null;this.fpsFrame=null;this.fpsGrade=0;
   this.resize();window.addEventListener('resize',()=>this.resize());
   const loop=t=>{this.draw(t);requestAnimationFrame(loop)};requestAnimationFrame(loop);
  }
@@ -858,10 +1013,10 @@ export class Renderer{
  bind(buf){const gl=this.gl;gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(this.pos);gl.vertexAttribPointer(this.pos,3,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(this.col);gl.vertexAttribPointer(this.col,3,gl.FLOAT,false,24,12);}
  followTourist(id){
   if(!this.state?.tourists?.some(t=>t.id===id))return false;
-  this.followId=id;this.fpsYaw=0;this.fpsPitch=-.055;this.fpsFov=68;this.fpsView=null;this.fpsHeading=null;this.fpsFrame=null;this.hover=null;this.start=null;this.preview=[];
+  this.followId=id;this.fpsYaw=0;this.fpsPitch=-.055;this.fpsFov=68;this.fpsView=null;this.fpsHeading=null;this.fpsFrame=null;this.fpsGrade=0;this.hover=null;this.start=null;this.preview=[];
   return true;
  }
- stopFollowing(){this.followId=null;this.fpsView=null;this.fpsHeading=null;this.fpsFrame=null;}
+ stopFollowing(){this.followId=null;this.fpsView=null;this.fpsHeading=null;this.fpsFrame=null;this.fpsGrade=0;}
  look(dx,dy){this.fpsYaw-=dx*.008;this.fpsPitch=Math.max(-1.15,Math.min(1.15,this.fpsPitch-dy*.006));}
  updateFollow(visual,t){
   if(this.followId===null)return;
@@ -880,7 +1035,8 @@ export class Renderer{
   let target=[p.x,p.y,p.z];
   if(this.fpsView)target=mix(this.fpsView.target,target,blend);
   target[1]=Math.max(target[1],heightAt(this.state,target[0],target[2])+.15);
-  this.fpsView=perspectiveCamera(target,this.fpsHeading+this.fpsYaw,this.fpsPitch,this.aspect,this.fpsFov);
+  this.fpsGrade=lerp(this.fpsGrade,Math.atan(p.grade||0)*.62,blend);
+  this.fpsView=perspectiveCamera(target,this.fpsHeading+this.fpsYaw,Math.max(-1.25,Math.min(1.25,this.fpsPitch+this.fpsGrade)),this.aspect,this.fpsFov);
  }
  pickTourist(clientX,clientY){
   if(!this.state||this.followId!==null)return null;
@@ -911,7 +1067,8 @@ export class Renderer{
   const m=new Mesh(this.settings),s=this.state;const {coords,mid}=geometry(s);
   if(this.hover!==null){let [x,y,z]=point(s,this.hover);const yy=Math.max(y+.23,this.water.surface.has(this.hover)?waterY(s,this.water,this.hover)+.18:-Infinity,this.roads?.has(this.hover)?deckY(s,this.water,this.hover)+.15:-Infinity);flatDisc(m,s,x,z,.43,yy,hex('#ffe497'),12);}
   if(this.start!==null){let [x,y,z]=point(s,this.start);flatDisc(m,s,x,z,.48,Math.max(y+.25,this.water.surface.has(this.start)?waterY(s,this.water,this.start)+.2:-Infinity),hex('#fff1bd'),12);}
-  if(this.preview.length>1)ribbon(m,s,this.preview,.16,hex('#fff2ad'),.17,this.previewType==='road'?lineHeight(s,this.water,'road'):(this.previewType==='boat'||this.previewType==='lake')?lineHeight(s,this.water,'water'):null);
+  if(this.preview.length>1&&this.previewType==='zipline')drawZipline(m,s,this.preview,hex('#fff2ad'),true,true);
+  else if(this.preview.length>1)ribbon(m,s,this.preview,.16,hex('#fff2ad'),.17,this.previewType==='road'?lineHeight(s,this.water,'road'):(this.previewType==='boat'||this.previewType==='lake')?lineHeight(s,this.water,'water'):null);
   for(const p of this.water.rivers){
    if(p.length<2)continue;
    const h=lineHeight(s,this.water,'water');
@@ -941,9 +1098,9 @@ export class Renderer{
    const co=tourist.eventPaid&&tourist.phase==='activity'&&sportEventType(tourist.type)?hex(SPORT_EVENTS[sportEventType(tourist.type)].color):ownerColor;
    const road=tourist.phase==='carIn'||tourist.phase==='carOut',followed=tourist.id===this.followId;
    if(road){
-    const y=Math.max(heightAt(s,x,z)+.11,lerp(deckY(s,this.water,path[i]),deckY(s,this.water,path[j]),f)+.065);
-    if(followed){vehicleBlock(m,x,y,z,dx,dz)(0,.06,.17,.27,.12,.17,co);continue;}
-    car(m,x,y,z,dx,dz,co);
+    const v=roadVehiclePose(s,this.water,path,n,VEHICLE_DIMENSIONS.car,pos),y=v.y;
+    if(followed){gradeVehicleMesh(m,v,()=>vehicleBlock(m,x,y,z,dx,dz)(0,.06,.17,.27,.12,.17,co));continue;}
+    gradeVehicleMesh(m,v,()=>car(m,x,y,z,dx,dz,co));
     if(tourist.phase==='carOut'&&tourist.reviewed&&Number.isInteger(tourist.reviewStars)){
      const radius=perspective?.16:Math.max(.31,Math.min(1.7,2*sy*11/Math.max(1,this.canvas.clientHeight||720)));
      satisfactionIcon(m,x,y+.10,z,tourist.reviewStars,radius,right,up,eye);
@@ -956,20 +1113,23 @@ export class Renderer{
      if(tourist.phase==='activity'&&['boat','lake'].includes(tourist.type)){
       const y=Math.max(heightAt(s,x,z)+.12,lerp(waterY(s,this.water,path[i]),waterY(s,this.water,path[j]),f)+.035);kayak(m,x,y,z,dx,dz,co,true,t+tourist.id*137);if(this.settings.wakes)kayakWake(m,x,y,z,dx,dz,t+tourist.id*137);
      }
-     if(tourist.phase==='activity'&&tourist.type==='bike')vehicleBlock(m,x,heightAt(s,x,z)+.16,z,dx,dz)(0,.34,.15,.19,.025,.03,hex('#c3cdd0'));
+     if(tourist.phase==='activity'&&['bike','downhill'].includes(tourist.type)){
+      const v=bicyclePose(s,path,n,tourist.type==='downhill');
+      gradeVehicleMesh(m,v,()=>vehicleBlock(m,v.x,v.y,v.z,v.dx,v.dz)(0,.34,.15,.19,.025,.03,hex('#c3cdd0')));
+     }
      continue;
     }
     if(tourist.phase==='liftRide'){
-     const profile=this.liftProfiles.get(tourist.plan.lift);if(profile)gondola(m,profile,n/Math.max(1,path.length-1),.22,co,true);
+     const profile=this.liftProfiles.get(tourist.plan.lift);if(profile)gondola(m,profile,n/Math.max(1,path.length-1),.22,co,true,tourist.type==='downhill');
      continue;
     }
     if(tourist.phase==='liftWaiting'){
      const q=visual.tourists.filter(t=>t.phase==='liftWaiting'&&t.plan.lift===tourist.plan.lift).sort((a,b)=>a.id-b.id),k=q.findIndex(t=>t.id===tourist.id);
      const xx=x-.45+(k%4)*.23,zz=z+.41+Math.floor(k/4)*.21,y=heightAt(s,xx,zz)+.04;
-     m.box(xx,y,zz,.13,.23,.13,co);m.cone(xx,y+.23,zz,.077,.09,hex('#f2d2b1'),5,.055);continue;
+     m.box(xx,y,zz,.13,.23,.13,co);m.cone(xx,y+.23,zz,.077,.09,hex('#f2d2b1'),5,.055);if(tourist.type==='downhill')cyclist(m,xx+.15,y,zz,0,1,co,t,false);continue;
     }
-    if(tourist.phase==='expeditionWaiting'){
-     const queue=visual.tourists.filter(q=>q.phase==='expeditionWaiting'&&q.path[0]===path[0]).sort((a,b)=>a.id-b.id),k=queue.findIndex(q=>q.id===tourist.id);
+    if(tourist.phase==='expeditionWaiting'||tourist.phase==='ziplineWaiting'){
+     const queue=visual.tourists.filter(q=>q.phase===tourist.phase&&q.path[0]===path[0]).sort((a,b)=>a.id-b.id),k=queue.findIndex(q=>q.id===tourist.id);
      const [xx,yy,zz]=grounded(s,x-.38+(k%4)*.24,z+.30+Math.floor(k/4)*.23,.04);
      walker(m,xx,yy,zz,0,1,co,t,false);
      continue;
@@ -995,19 +1155,23 @@ export class Renderer{
      const stop=s.buildings.find(b=>b.id===tourist.plan.pickup);if(!stop)continue;
      const queue=visual.tourists.filter(q=>q.phase==='waiting'&&q.plan.pickup===stop.id).sort((a,b)=>a.id-b.id),k=queue.findIndex(q=>q.id===tourist.id);
      const [sx,,sz]=point(s,stop.i),xx=sx+(k%4<2?-.40:.38),zz=sz+((k%2)*.33-.13)+Math.floor(k/4)*.26,yy=parkingY(s,stop.i)+.05;
-     m.box(xx,yy,zz,.13,.23,.13,co);m.cone(xx,yy+.23,zz,.077,.09,hex('#f2d2b1'),5,.055);kayak(m,xx,yy+.015,zz+.18,1,0,co,true);
+     m.box(xx,yy,zz,.13,.23,.13,co);m.cone(xx,yy+.23,zz,.077,.09,hex('#f2d2b1'),5,.055);if(tourist.type==='boat')kayak(m,xx,yy+.015,zz+.18,1,0,co,true);
      continue;
     }
+    if(tourist.phase==='activity'&&tourist.type==='zipline'){ziplineRider(m,ziplinePose(s,path,n),co);continue;}
     if(tourist.phase==='activity'&&(tourist.type==='boat'||tourist.type==='lake')){
      const y=Math.max(heightAt(s,x,z)+.12,lerp(waterY(s,this.water,path[i]),waterY(s,this.water,path[j]),f)+.035);
      kayak(m,x,y,z,dx,dz,co,false,t+tourist.id*137);if(this.settings.wakes)kayakWake(m,x,y,z,dx,dz,t+tourist.id*137);
     }else{
      let y=heightAt(s,x,z)+.05;
-     if(tourist.phase==='activity'&&tourist.type==='bike'){cyclist(m,x,Math.max(y,heightAt(s,x,z)+.16),z,dx,dz,co,t);continue;}
-     const sampleWalkHeight=k=>Math.max(s.heights[k]+.05,this.roads?.has(k)?deckY(s,this.water,k)+.08:-Infinity,this.water.wet.has(k)?waterY(s,this.water,k)+.04:-Infinity);
-     y=Math.max(y,lerp(sampleWalkHeight(path[i]),sampleWalkHeight(path[j]),f));
+     if(tourist.phase==='activity'&&['bike','downhill'].includes(tourist.type)){
+      const v=bicyclePose(s,path,n,tourist.type==='downhill');
+      gradeVehicleMesh(m,v,()=>cyclist(m,v.x,v.y,v.z,v.dx,v.dz,co,t,true,tourist.type==='downhill'));continue;
+     }
+     y=walkSurfaceHeight(s,this.water,this.roads,path[pos.i],path[pos.j],pos.f,x,z);
      if(exiting)y=Math.max(y,lerp(parkingY(s,path[0])+.05,y,n));
      walker(m,x,y,z,dx,dz,co,t+tourist.id*73,tourist.phase!=='activity');
+     if(tourist.type==='downhill'&&['walkToLift','walkToStart','walkBack'].includes(tourist.phase))cyclist(m,x+dz*.15,y+.06,z-dx*.15,dx,dz,co,t,false);
      if((tourist.type==='boat'||tourist.type==='lake')&&(tourist.phase==='walkToStart'||tourist.phase==='walkToPickup'||tourist.phase==='lakeReturn'))kayak(m,x,y+.33,z,dx,dz,co,true);
      if(tourist.phase==='activity'&&tourist.type==='ski'){m.box(x-.08,y-.02,z,.045,.02,.32,hex('#e6f4ff'));m.box(x+.08,y-.02,z,.045,.02,.32,hex('#e6f4ff'));}
     }
@@ -1018,9 +1182,11 @@ export class Renderer{
   for(const bus of visual.shuttles){
    const path=bus.path;if(!path?.length)continue;
    const {van,trailer}=shuttlePose(s,this.water,this.roads,bus),team=hex(s.players.find(p=>p.id===bus.owner)?.color||'#efb05d');
-   if(!visual.tourists.some(q=>q.id===this.followId&&q.phase==='shuttle'&&bus.passengers.includes(q.id))){minibus(m,van.x,van.y,van.z,van.dx,van.dz,team,bus.phase==='loading'||bus.phase==='unloading');}
-   else vehicleBlock(m,van.x,van.y,van.z,van.dx,van.dz)(0,.07,.29,.34,.14,.22,team);
-   boatTrailer(m,trailer.x,trailer.y,trailer.z,trailer.dx,trailer.dz,bus.passengers.length,team);
+   gradeVehicleMesh(m,van,()=>{
+    if(!visual.tourists.some(q=>q.id===this.followId&&q.phase==='shuttle'&&bus.passengers.includes(q.id)))minibus(m,van.x,van.y,van.z,van.dx,van.dz,team,bus.phase==='loading'||bus.phase==='unloading');
+    else vehicleBlock(m,van.x,van.y,van.z,van.dx,van.dz)(0,.07,.29,.34,.14,.22,team);
+   });
+   if(bus.withTrailer!==false)gradeVehicleMesh(m,trailer,()=>boatTrailer(m,trailer.x,trailer.y,trailer.z,trailer.dx,trailer.dz,bus.passengers.filter(id=>visual.tourists.some(q=>q.id===id&&q.type==='boat')).length,team));
   }
   this.bind(this.dynamicBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.v),gl.DYNAMIC_DRAW);gl.drawArrays(gl.TRIANGLES,0,m.v.length/6);
  }

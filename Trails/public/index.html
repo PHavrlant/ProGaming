@@ -3,20 +3,20 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><meta name="theme-color" content="#172c2c"><title>Pohoda Tycoon</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <div id="app">
-<header class="topbar"><div class="brand"><div class="brand-mark">▲<span>∿</span></div><div class="brand-text"><b>POHODA <span>TYCOON</span></b><small>TURISTICKÉ PODNIKÁNÍ</small></div></div><div class="top-stats"><div class="metric money"><small>Kapitál</small><strong id="cash">—</strong><span id="income"></span></div><div class="metric"><small>Aktivní turisté</small><strong id="visitors">—</strong></div><div class="metric day"><small>Den</small><strong id="day">1</strong></div></div><div class="room"><button class="roomcode" id="copyRoom" title="Kopírovat kód místnosti"><small>MÍSTNOST</small><b id="roomCode">—</b></button><button id="leave" class="iconBtn" title="Menu" aria-label="Menu">☰</button></div></header>
+<header class="topbar"><div class="brand"><div class="brand-mark">▲<span>∿</span></div><div class="brand-text"><b>POHODA <span>TYCOON</span></b><small>TURISTICKÉ PODNIKÁNÍ</small></div></div><div class="top-stats"><div class="metric money"><small>Kapitál</small><button id="cash" class="cash-shortcut" aria-label="Otevřít banku">—</button><span id="income"></span></div><div class="metric"><small>Aktivní turisté</small><strong id="visitors">—</strong></div><div class="metric day"><small>Den</small><strong id="day">1</strong></div></div><div class="room"><button class="roomcode" id="copyRoom" title="Kopírovat kód místnosti"><small>MÍSTNOST</small><b id="roomCode">—</b></button><button id="leave" class="iconBtn" title="Menu" aria-label="Menu">☰</button></div></header>
 <main class="world">
 <canvas id="map" aria-label="Interaktivní 3D mapa hor"></canvas>
 <div class="landscape"><span>✦</span> HORSKÉ ÚDOLÍ <span class="divider"></span><span id="altitude">Nadmořská výška —</span></div>
 <aside class="control panel">
  <div class="panel-top"><span class="dot"></span><span id="companyName">Tvoje kancelář</span><button id="collapse" class="mini" aria-label="Sbalit panel">−</button></div>
  <div id="panelBody">
- <nav id="tabs"><button class="active" data-tab="build">⌂<span>Stavby</span></button><button data-tab="route">↝<span>Doprava</span></button><button data-tab="terrain">⛰<span>Terén</span></button><button data-tab="events" aria-label="Akce"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8v6a4 4 0 0 1-8 0V3ZM8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v5M8 21h8M9 18h6v3"/></svg><span>Akce</span></button><button data-tab="overview">◫<span>Přehled</span></button></nav>
+ <nav id="tabs"><button class="active" data-tab="build">⌂<span>Stavby</span></button><button data-tab="route">↝<span>Doprava</span></button><button data-tab="terrain">⛰<span>Terén</span></button><button data-tab="events" aria-label="Akce"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8v6a4 4 0 0 1-8 0V3ZM8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v5M8 21h8M9 18h6v3"/></svg><span>Akce</span></button><button data-tab="career" aria-label="Kariéra"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4m0 1c5-4 9 4 14 0v11c-5 4-9-4-14 0"/></svg><span>Kariéra</span></button><button data-tab="management" aria-label="Management"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#20362c"/><circle cx="15" cy="12" r="2" fill="#20362c"/><circle cx="10" cy="18" r="2" fill="#20362c"/></svg><span>Řízení</span></button><button data-tab="overview">◫<span>Přehled</span></button></nav>
  <div class="panel-content" id="tools"></div>
  <div class="panel-footer"><button id="inspect" class="secondary active">⌖ Prozkoumat</button><button id="remove" class="secondary">× Zbourat</button></div>
  </div>
 </aside>
 <aside class="ranking panel">
- <div class="rank-head"><b>Společné údolí</b><span id="playerCount">0/6</span></div>
+ <div class="rank-head"><b title="Žebříček kanceláří podle hotovosti po odečtení dluhu">Hotovost − dluh</b><span id="playerCount">0/6</span></div>
  <div id="players"></div><div class="rank-foot"><i class="live-dot"></i><span id="connection">Připojování</span></div>
 </aside>
 <div id="notice" class="notice" role="status"></div>
@@ -34,7 +34,7 @@
 </div>
 <div id="detail" class="detail panel" hidden></div>
 </main>
-<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v3.4</b></span></footer>
+<footer><span>Levý klik: výběr · Tažení: posun · Pravé tlačítko: otočení · Kolečko: zoom</span><span>POHODA TYCOON <b>v4.2</b></span></footer>
 </div>
 <div id="menu" class="overlay">
 <div class="menu-card">

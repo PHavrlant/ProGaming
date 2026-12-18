@@ -20,8 +20,8 @@ export function soundMix(s,water,target=[0,5,0],zoom=1){
   if(t.phase==='carIn'||t.phase==='carOut')traffic+=near(t)*.55;
   if(t.phase==='activity'){
    if(t.type==='boat'||t.type==='lake')boats+=near(t);
-   if(t.type==='bike')bikes+=near(t);
-   if(t.type==='ski')skiers+=near(t);
+   if(t.type==='bike'||t.type==='downhill')bikes+=near(t);
+   if(t.type==='ski'||t.type==='zipline')skiers+=near(t);
   }
  }
  for(const bus of s.shuttles||[])if(['outbound','returning','turning'].includes(bus.phase))traffic+=near(bus)*1.25;
